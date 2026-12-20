@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Geneiski Guided Analysis</title>
+<style>:root{font:16px/1.55 system-ui;color:#153538;background:#f0f5f4}body{max-width:920px;margin:28px auto;padding:0 18px}section{background:white;border:1px solid #b9d0cc;border-radius:13px;margin:16px 0;padding:19px}h1{font:700 2.55rem Georgia;margin:0}button,input,select{font:inherit;margin:5px}button{background:#1a615c;color:white;border:0;border-radius:8px;padding:8px 11px;cursor:pointer}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#155852}label{display:block}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}[hidden]{display:none!important}img{width:100%}</style>
+<body><a href="/">← Geneiski Chat</a><h1>Guided analysis</h1><p>Upload a table even if you don't know what analysis to choose.</p>
+<section><h2>1. Inspect the file locally</h2><input type="file" id="file" accept=".csv,.tsv" aria-label="Dataset file"><button id="inspect">Inspect</button><button id="ask" disabled>Ask Mistral for a plan (summary only)</button><p id="stage" aria-live="polite">Select a CSV or TSV.</p><p id="shape"></p><div id="hint"></div><details id="details" hidden><summary>Local profile</summary><pre id="profile"></pre></details></section>
+<section id="review" hidden><h2>2. Review and run</h2><p id="recommended"></p><label>Analysis <select id="design"><option value="describe">Descriptive profile only</option><option value="matrix_qc">Exploratory matrix QC</option><option value="independent">Two independent groups</option><option value="paired">Same units measured twice</option></select></label>
+<div class="grid" id="fields" hidden><label>Outcome column <input id="outcome"></label><label>Group column <input id="group"></label><label>Group A <input id="group_a"></label><label>Group B <input id="group_b"></label><label id="pair">Pair ID <input id="pair_id"></label></div>
+<label><input id="publish" type="checkbox">Send anonymized numerical aggregates to Mistral for a discussion draft</label><button id="run">Approve and run locally</button></section>
+<section id="result" hidden><h2>3. Actual results</h2><a id="download" download>Download artifacts and email draft</a><img id="figure" alt="Result chart"><pre id="report"></pre></section>
+<script>
+const get=id=>document.getElementById(id), token="__TOKEN__";let fileData=null, overview=null;
+function text(id,value){get(id).textContent=value;}
+function update(){const d=get("design").value;get("fields").hidden=!["independent","paired"].includes(d);get("pair").hidden=d!=="paired";}
+async function post(prompt,allow_model){const r=await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json","X-Geneiski-Token":token},body:JSON.stringify({prompt,allow_model,file:fileData})});const d=await r.json();if(!r.ok)throw Error(d.error||"Run failed.");return d;}
+async function busy(fn){const ids=["inspect","ask","run"];ids.forEach(x=>get(x).disabled=true);try{await fn();}catch(e){text("stage",e.message);}finally{ids.forEach(x=>get(x).disabled=false);get("ask").disabled=!overview;}}
+function preview(d){
+ overview=d.result.inspection;const p=d.result.proposed_plan;
+ text("shape",overview.summary);text("hint",overview.questions.join(" "));
+ text("recommended",p.source+": "+p.rationale+(p.advisor_status?" "+p.advisor_status:""));
+ text("profile",JSON.stringify(overview,null,2));get("details").hidden=get("review").hidden=false;
+ get("design").options[1].disabled=!overview.local_actions.includes("matrix_qc");
+ get("design").value=p.action==="matrix_qc"?"matrix_qc":"describe";
+ if(overview.two_group_hint){for(const [k,v] of Object.entries(overview.two_group_hint))get(k).value=v;}
+ update();text("stage","Inspection done. No inferential analysis ran.");
+}
+get("inspect").onclick=()=>busy(async()=>{
+ const f=get("file").files[0];
+ if(!f||f.size>2097152||!/\.(csv|tsv)$/i.test(f.name))throw Error("Choose CSV or TSV up to 2 MiB.");
+ let raw="";const b=new Uint8Array(await f.arrayBuffer());
+ for(let i=0;i<b.length;i+=8192)raw+=String.fromCharCode(...b.subarray(i,i+8192));
+ fileData={name:f.name,data:btoa(raw)};
+ text("stage","Inspecting shape and columns locally…");preview(await post("/inspect",false));
+});
+get("ask").onclick=()=>busy(async()=>{
+ if(!fileData||!overview)throw Error("Inspect a dataset first.");
+ if(!confirm("Send only a redacted table fingerprint to your configured Mistral endpoint? No file cells or column names are sent."))return;
+ text("stage","Requesting a restricted plan…");preview(await post("/inspect",true));
+});
+get("file").onchange=()=>{overview=null;fileData=null;get("ask").disabled=true;get("review").hidden=get("result").hidden=get("details").hidden=true;text("stage","New file selected. Inspect it locally.");};
+get("design").onchange=update;
+get("run").onclick=()=>busy(async()=>{
+ if(!fileData||!overview)throw Error("Inspect a dataset first.");
+ const design=get("design").value, opts={design};
+ if(design==="paired"||design==="independent"){for(const k of ["outcome","group","group_a","group_b"])opts[k]=get(k).value;if(design==="paired")opts.pair_id=get("pair_id").value;}
+ text("stage","Running registered Python analysis locally…");
+ const d=await post("/analyze "+JSON.stringify(opts),get("publish").checked);
+ text("stage","Completed: "+d.stages.join(" · ").replaceAll("_"," "));
+ text("report",JSON.stringify(d.result,null,2));get("download").href="/artifact/"+d.artifact;
+ get("figure").src="/v3/figure/"+d.id+".svg";get("result").hidden=false;
+});
+</script></body></html>

@@ -329,6 +329,8 @@ class StarkWorkspaceRepository(private val dao: StarkWorkspaceDao) {
         ),
     )
 
+    suspend fun deleteProject(projectId: String) = dao.deleteProject(projectId)
+
     suspend fun upsertWorkSession(session: WorkSession) = dao.upsertWorkSession(
         StarkWorkSessionEntity(
             id = session.id,

@@ -13,7 +13,7 @@ class ChatSlashAndSequenceHelperTest {
     @Test
     fun matchingCommandsFiltersByPrefixAndStopsAfterSpace() {
         val all = ChatSlashAndSequenceHelper.matchingCommands("/")
-        assertEquals(5, all.size)
+        assertEquals(7, all.size)
 
         val o = ChatSlashAndSequenceHelper.matchingCommands("/o")
         assertEquals(listOf("/orf"), o.map { it.command })

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,9 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -58,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -69,8 +67,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /**
- * Minimal grouped-card Settings screen mirroring reference screenshot 5.
- * Zero demo entries, zero extended prose, crisp monochrome badges.
+ * Unified Settings & Connections screen combining theme, AI analysis modes,
+ * external LLM/Google/Galaxy accounts, backend endpoints, and credentials.
  */
 @Composable
 fun PreferencesScreen(
@@ -100,9 +98,13 @@ fun PreferencesScreen(
     var expandBackend by remember { mutableStateOf(false) }
     var expandCreds by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var connectionNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     LaunchedEffect(prefsFeedback) {
-        if (!prefsFeedback.isNullOrBlank()) localError = null
+        if (!prefsFeedback.isNullOrBlank()) {
+            localError = null
+            connectionNotice = null
+        }
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -122,14 +124,13 @@ fun PreferencesScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Centered header with right close icon (mirrors reference screenshot 5)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 8.dp),
         ) {
             Text(
-                "Settings",
+                "Settings & Connections",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.textPrimary,
@@ -153,10 +154,13 @@ fun PreferencesScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (!prefsFeedback.isNullOrBlank() || !localError.isNullOrBlank()) {
-                item {
-                    val isErr = !localError.isNullOrBlank()
-                    val msg = localError ?: prefsFeedback.orEmpty()
+            val activeFeedback = localError?.let { it to true }
+                ?: connectionNotice
+                ?: prefsFeedback?.takeIf { it.isNotBlank() }?.let { it to false }
+
+            if (activeFeedback != null) {
+                item(key = "feedback_banner") {
+                    val (msg, isErr) = activeFeedback
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -176,7 +180,7 @@ fun PreferencesScreen(
             }
 
             // Group 1: Appearance
-            item {
+            item(key = "appearance_group") {
                 GroupedCardContainer {
                     GroupedRowHeader(
                         icon = Icons.Rounded.Palette,
@@ -186,6 +190,7 @@ fun PreferencesScreen(
                                 listOf(
                                     StarkThemeMode.LIGHT to "Light",
                                     StarkThemeMode.DARK to "Dark",
+                                    StarkThemeMode.HIGH_CONTRAST_DARK to "Contrast",
                                 ).forEach { (mode, label) ->
                                     val selected = themeMode == mode
                                     Box(
@@ -195,7 +200,7 @@ fun PreferencesScreen(
                                             .background(if (selected) palette.ctaPillBg else palette.bgSheet)
                                             .border(0.8.dp, if (selected) palette.ctaPillBg else palette.borderSubtle, RoundedCornerShape(99.dp))
                                             .clickable { onSetThemeMode(mode) }
-                                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
                                             .testTag("theme_chip_${mode.id}"),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -212,17 +217,58 @@ fun PreferencesScreen(
                 }
             }
 
-            // Group 2: Backend & Credentials (expandable clean rows)
-            item {
+            // Group 2: AI & Analysis Modes
+            item(key = "analysis_toggles_group") {
+                GroupedCardContainer {
+                    GroupedRowHeader(
+                        icon = Icons.Rounded.Tune,
+                        title = "Streaming",
+                        trailing = {
+                            Switch(
+                                checked = prefs.enableGeneAiStreaming,
+                                onCheckedChange = { onTogglePref(StarkPrefToggle.ENABLE_GENE_AI_STREAMING, it) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = palette.ctaPillBg),
+                                modifier = Modifier.testTag("pref_toggle_streaming"),
+                            )
+                        },
+                    )
+                    HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    GroupedRowHeader(
+                        icon = Icons.Rounded.Tune,
+                        title = "Local Only (0-Token RAG)",
+                        trailing = {
+                            Switch(
+                                checked = prefs.ragOnlyMode,
+                                onCheckedChange = { onTogglePref(StarkPrefToggle.RAG_ONLY_MODE, it) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = palette.ctaPillBg),
+                                modifier = Modifier.testTag("pref_toggle_local_only"),
+                            )
+                        },
+                    )
+                }
+            }
+
+            // Group 3: External Model, Google/Colab, Galaxy Connections
+            item(key = "external_connections_group") {
+                ExternalConnectionsSettingsRows(
+                    onStatusNotice = { msg, isErr ->
+                        localError = null
+                        connectionNotice = msg to isErr
+                    },
+                )
+            }
+
+            // Group 4: Backend & Credentials
+            item(key = "backend_and_creds_group") {
                 GroupedCardContainer {
                     GroupedRowHeader(
                         icon = Icons.Rounded.Link,
-                        title = "Backend",
+                        title = "Local Backend",
                         onClick = { expandBackend = !expandBackend },
                         trailing = {
                             Icon(
                                 if (expandBackend) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
+                                contentDescription = if (expandBackend) "Collapse Backend" else "Expand Backend",
                                 tint = palette.textMuted,
                             )
                         },
@@ -255,6 +301,7 @@ fun PreferencesScreen(
                                             localError = "Invalid URL"
                                         } else {
                                             localError = null
+                                            connectionNotice = null
                                             onSaveBackendUrl(backendUrlDraft)
                                         }
                                     },
@@ -284,12 +331,12 @@ fun PreferencesScreen(
 
                     GroupedRowHeader(
                         icon = Icons.Rounded.Key,
-                        title = "Credentials",
+                        title = "Backend Credentials",
                         onClick = { expandCreds = !expandCreds },
                         trailing = {
                             Icon(
                                 if (expandCreds) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
+                                contentDescription = if (expandCreds) "Collapse Credentials" else "Expand Credentials",
                                 tint = palette.textMuted,
                             )
                         },
@@ -371,40 +418,8 @@ fun PreferencesScreen(
                     }
                 }
             }
-
-            // Group 3: Options toggles
-            item {
-                GroupedCardContainer {
-                    GroupedRowHeader(
-                        icon = Icons.Rounded.Tune,
-                        title = "Streaming",
-                        trailing = {
-                            Switch(
-                                checked = prefs.enableGeneAiStreaming,
-                                onCheckedChange = { onTogglePref(StarkPrefToggle.ENABLE_GENE_AI_STREAMING, it) },
-                                colors = SwitchDefaults.colors(checkedTrackColor = palette.ctaPillBg),
-                                modifier = Modifier.testTag("pref_toggle_streaming"),
-                            )
-                        },
-                    )
-                    HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
-                    GroupedRowHeader(
-                        icon = Icons.Rounded.Tune,
-                        title = "Local Only",
-                        trailing = {
-                            Switch(
-                                checked = prefs.ragOnlyMode,
-                                onCheckedChange = { onTogglePref(StarkPrefToggle.RAG_ONLY_MODE, it) },
-                                colors = SwitchDefaults.colors(checkedTrackColor = palette.ctaPillBg),
-                                modifier = Modifier.testTag("pref_toggle_local_only"),
-                            )
-                        },
-                    )
-                }
-            }
         }
 
-        // Bottom pill action row (mirrors reference screenshot 5)
         Box(
             modifier = Modifier
                 .fillMaxWidth()

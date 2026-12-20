@@ -21,6 +21,8 @@ sealed class SlashCommandResult {
 object ChatSlashAndSequenceHelper {
 
     val SLASH_COMMANDS: List<ChatSlashCommand> = listOf(
+        ChatSlashCommand("/inspect", "[attach CSV/TSV]", "Inspect table shape & plan"),
+        ChatSlashCommand("/analyze", "[attach CSV/TSV]", "Guided local table analysis"),
         ChatSlashCommand("/orf", "<DNA or FASTA>", "6-frame ORF map"),
         ChatSlashCommand("/gc", "<DNA or RNA>", "GC% & melting temp"),
         ChatSlashCommand("/primer", "<fwd> [rev]", "Primer dimer check"),

@@ -233,6 +233,7 @@ data class StarkUiState(
     val exportingMessageId: String? = null,
     val exportingFormat: String? = null,
     val exportedDocIdsByMessage: Map<String, List<String>> = emptyMap(),
+    val guidedState: GuidedAnalysisState = GuidedAnalysisState(),
     val toastMessage: String? = null,
 ) {
     val activeWork: WorkSession
@@ -1264,6 +1265,41 @@ class StarkAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun renameProject(projectId: String, newName: String, newDomain: String = "", newDescription: String = "") {
+        val cleanName = newName.trim().take(64)
+        if (cleanName.isBlank()) return
+        val proj = _state.value.projects.firstOrNull { it.id == projectId } ?: return
+        viewModelScope.launch {
+            workspaceRepo.upsertProject(
+                proj.copy(
+                    name = cleanName,
+                    domain = newDomain.trim().ifBlank { proj.domain },
+                    description = newDescription.trim(),
+                ),
+            )
+            notify("Updated project \"$cleanName\"")
+        }
+    }
+
+    fun deleteProject(projectId: String) {
+        val proj = _state.value.projects.firstOrNull { it.id == projectId } ?: return
+        viewModelScope.launch {
+            _state.value.workSessions.filter { it.projectId == projectId }.forEach { session ->
+                workspaceRepo.upsertWorkSession(session.copy(projectId = null))
+            }
+            _state.value.artifacts.filter { it.projectId == projectId }.forEach { artifact ->
+                workspaceRepo.upsertArtifact(artifact.copy(projectId = null))
+            }
+            workspaceRepo.deleteProject(projectId)
+            _state.update { st ->
+                st.copy(
+                    selectedProjectId = if (st.selectedProjectId == projectId) null else st.selectedProjectId,
+                    toastMessage = "Deleted project \"${proj.name}\"",
+                )
+            }
+        }
+    }
+
     fun moveWorkToProject(workId: String, projectId: String) {
         val work = _state.value.workSessions.firstOrNull { it.id == workId } ?: return
         val proj = _state.value.projects.firstOrNull { it.id == projectId } ?: return
@@ -1271,7 +1307,19 @@ class StarkAppViewModel(application: Application) : AndroidViewModel(application
             StarkUnifiedHub.moveWorkToProject(projectId, work.id, work.title)
             workspaceRepo.upsertWorkSession(work.copy(projectId = projectId))
             workspaceRepo.upsertProject(proj.copy(workCount = proj.workCount + 1))
-            notify("Moved Work to ${proj.name}")
+            notify("Moved chat to ${proj.name}")
+        }
+    }
+
+    fun unlinkWorkFromProject(workId: String) {
+        val work = _state.value.workSessions.firstOrNull { it.id == workId } ?: return
+        val prevProjId = work.projectId ?: return
+        viewModelScope.launch {
+            workspaceRepo.upsertWorkSession(work.copy(projectId = null))
+            _state.value.projects.firstOrNull { it.id == prevProjId }?.let { proj ->
+                workspaceRepo.upsertProject(proj.copy(workCount = (proj.workCount - 1).coerceAtLeast(0)))
+            }
+            notify("Removed chat from project")
         }
     }
 
@@ -1544,7 +1592,7 @@ class StarkAppViewModel(application: Application) : AndroidViewModel(application
         datasetFileName: String? = null,
     ) {
         if (_state.value.isRunningAutomation) return
-        if (target == "colab" && GeneiskiConnections(getApplication()).googleEmail.isNullOrBlank()) { notify("Sign in with Google in Connections first."); return }
+        if (target == "colab" && GeneiskiConnections(getApplication()).googleEmail.isNullOrBlank()) { notify("Sign in with Google in Settings first."); return }
         _state.update { it.copy(isRunningAutomation = true) }
         val proj = _state.value.selectedProject
         val work = _state.value.activeWork
@@ -2107,6 +2155,310 @@ class StarkAppViewModel(application: Application) : AndroidViewModel(application
             }
             map
         }.getOrDefault(emptyMap())
+    }
+
+    fun inspectAttachedTable(attachment: AttachedDataset? = null) {
+        val target = attachment ?: _state.value.pendingAttachments.firstOrNull { att ->
+            val ext = att.fileName.substringAfterLast('.', "").lowercase(java.util.Locale.US)
+            ext == "csv" || ext == "tsv"
+        }
+        if (target == null) {
+            notify("Attach a CSV or TSV file first to inspect it locally.")
+            return
+        }
+        _state.update {
+            it.copy(
+                guidedState = GuidedAnalysisState(
+                    isOpen = true,
+                    isBusy = true,
+                    busyLabel = "Inspecting ${target.fileName} locally…",
+                    attachment = target,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = GeneiskiAgentRuntime.materialize(ctx, target)
+                    val req = org.json.JSONObject()
+                        .put("task", "guided_inspect")
+                        .put("path", file.absolutePath)
+                        .put("name", target.fileName)
+                    val resp = GeneiskiPythonRuntime.execute(ctx, req)
+                    require(resp.optString("status") == "completed") {
+                        resp.optString("error", "Local inspection failed.")
+                    }
+                    GuidedAnalysisEngine.parseProfile(resp)
+                }
+            }
+            result.onSuccess { profile ->
+                val localPlan = GuidedAnalysisEngine.localPlan(profile)
+                val hint = profile.twoGroupHint
+                val defaultDesign = if (localPlan.action == "matrix_qc") "matrix_qc" else "describe"
+                val suggestedPair = profile.columns.firstOrNull { c ->
+                    val k = c.name.lowercase(java.util.Locale.US)
+                    k in setOf("pair_id", "pair", "subject", "subject_id", "patient", "patient_id", "id")
+                }?.name.orEmpty()
+                _state.update {
+                    it.copy(
+                        guidedState = it.guidedState.copy(
+                            isBusy = false,
+                            busyLabel = "",
+                            error = null,
+                            profile = profile,
+                            plan = localPlan,
+                            design = defaultDesign,
+                            outcome = hint?.outcome.orEmpty(),
+                            group = hint?.group.orEmpty(),
+                            groupA = hint?.groupA.orEmpty(),
+                            groupB = hint?.groupB.orEmpty(),
+                            pairId = suggestedPair,
+                        ),
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        guidedState = it.guidedState.copy(
+                            isBusy = false,
+                            busyLabel = "",
+                            error = err.message ?: "Inspection failed.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestMistralTablePlan() {
+        val gs = _state.value.guidedState
+        val profile = gs.profile ?: return
+        if (gs.isBusy) return
+        val connector = GeneiskiConnections(getApplication())
+        if (!connector.enabled) {
+            notify("Enable Mistral in Settings first to request a redacted plan.")
+            return
+        }
+        _state.update {
+            it.copy(
+                guidedState = it.guidedState.copy(
+                    isBusy = true,
+                    busyLabel = "Sending redacted fingerprint to Mistral…",
+                    error = null,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val outcome = runCatching {
+                connector.proposeTablePlan(profile.fingerprintJson, profile.localActions.toSet())
+            }
+            outcome.onSuccess { (action, rationale) ->
+                val nextPlan = AnalysisPlanV1(
+                    action = action,
+                    rationale = rationale,
+                    source = "Mistral suggestion, not executed",
+                )
+                val nextDesign = if (action == "matrix_qc" && profile.localActions.contains("matrix_qc")) "matrix_qc" else gs.design
+                _state.update {
+                    it.copy(
+                        guidedState = it.guidedState.copy(
+                            isBusy = false,
+                            busyLabel = "",
+                            plan = nextPlan,
+                            design = nextDesign,
+                        ),
+                    )
+                }
+            }.onFailure {
+                val fallback = GuidedAnalysisEngine.localPlan(
+                    profile,
+                    status = "Provider unavailable or returned an incompatible suggestion; local plan kept.",
+                )
+                _state.update {
+                    it.copy(
+                        guidedState = it.guidedState.copy(
+                            isBusy = false,
+                            busyLabel = "",
+                            plan = fallback,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateGuidedConfig(transform: GuidedAnalysisState.() -> GuidedAnalysisState) {
+        _state.update { it.copy(guidedState = it.guidedState.transform()) }
+    }
+
+    fun dismissGuidedAnalysis() {
+        _state.update { it.copy(guidedState = GuidedAnalysisState()) }
+    }
+
+    fun runGuidedAnalysis() {
+        val gs = _state.value.guidedState
+        val att = gs.attachment ?: return
+        val profile = gs.profile ?: return
+        if (gs.isBusy) return
+        val config = org.json.JSONObject().put("design", gs.design)
+        if (gs.design == "independent" || gs.design == "paired") {
+            if (gs.outcome.isBlank() || gs.group.isBlank() || gs.groupA.isBlank() || gs.groupB.isBlank()) {
+                _state.update { it.copy(guidedState = it.guidedState.copy(error = "Enter outcome, group, Group A, and Group B columns.")) }
+                return
+            }
+            config.put("outcome", gs.outcome.trim())
+                .put("group", gs.group.trim())
+                .put("group_a", gs.groupA.trim())
+                .put("group_b", gs.groupB.trim())
+            if (gs.design == "paired") {
+                if (gs.pairId.isBlank()) {
+                    _state.update { it.copy(guidedState = it.guidedState.copy(error = "Enter a pair_id column for paired t-test.")) }
+                    return
+                }
+                config.put("pair_id", gs.pairId.trim())
+            }
+        }
+
+        _state.update {
+            it.copy(
+                guidedState = it.guidedState.copy(
+                    isBusy = true,
+                    busyLabel = "Running ${gs.design} locally in CPython…",
+                    error = null,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val workSession = _state.value.activeWork
+            val execResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = GeneiskiAgentRuntime.materialize(ctx, att)
+                    val req = org.json.JSONObject()
+                        .put("task", "guided_analyze")
+                        .put("path", file.absolutePath)
+                        .put("name", att.fileName)
+                        .put("config", config)
+                    val resp = GeneiskiPythonRuntime.execute(ctx, req)
+                    require(resp.optString("status") == "completed") {
+                        resp.optString("error", "Local guided analysis failed.")
+                    }
+                    resp
+                }
+            }
+            execResult.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        guidedState = it.guidedState.copy(
+                            isBusy = false,
+                            busyLabel = "",
+                            error = err.message ?: "Analysis failed.",
+                        ),
+                    )
+                }
+                return@launch
+            }
+
+            val resp = execResult.getOrThrow()
+            val report = resp.getJSONObject("report")
+            val scrubbed = resp.optJSONObject("scrubbed_report")?.toString() ?: "{}"
+            var modelStatus = "not requested"
+            var modelNotes: Pair<String, String>? = null
+            if (gs.allowMistralDraft) {
+                val connector = GeneiskiConnections(ctx)
+                if (connector.enabled) {
+                    _state.update { it.copy(guidedState = it.guidedState.copy(busyLabel = "Requesting discussion draft (aggregates only)…")) }
+                    val draftRes = runCatching { connector.draftDiscussionNotes(scrubbed) }
+                    if (draftRes.isSuccess) {
+                        modelNotes = draftRes.getOrThrow()
+                        modelStatus = "included; requires author review"
+                    } else {
+                        modelStatus = "unavailable or rejected; local draft kept"
+                    }
+                } else {
+                    modelStatus = "Mistral not enabled; local draft kept"
+                }
+            }
+
+            val bundle = withContext(Dispatchers.IO) {
+                GuidedAnalysisEngine.exportBundle(
+                    context = ctx,
+                    fileName = att.fileName,
+                    report = report,
+                    configJson = config,
+                    inputSha256 = resp.optString("sha256", profile.inputSha256),
+                    modelNotes = modelNotes,
+                    modelStatus = modelStatus,
+                )
+            }
+
+            val md = GuidedAnalysisEngine.formatReportMarkdown(att.fileName, report, modelNotes, modelStatus)
+            val updatedTitle = if (workSession.messages.isEmpty()) "Guided: ${att.fileName}".take(42) else workSession.title
+            workspaceRepo.upsertWorkSession(workSession.copy(title = updatedTitle))
+            workspaceRepo.upsertWorkMessage(
+                workSession.id,
+                WorkMessage(role = "user", content = "/analyze ${gs.design} (${att.fileName})", attachedFiles = listOf(att.fileName)),
+            )
+            workspaceRepo.upsertWorkMessage(
+                workSession.id,
+                WorkMessage(
+                    role = "assistant",
+                    content = md,
+                    routeLabel = "Guided · Local CPython",
+                    modelUsed = if (modelNotes != null) "CPython + Mistral draft" else "Local CPython",
+                    charts = listOf(bundle.chart),
+                ),
+            )
+            bundle.artifactFiles.forEach { (label, file) ->
+                workspaceRepo.upsertArtifact(
+                    ArtifactItem(
+                        id = "guided_${file.nameWithoutExtension}_${UUID.randomUUID().toString().take(6)}",
+                        title = "${att.fileName.substringBeforeLast('.')}_${file.name}",
+                        category = label,
+                        subtitle = "Guided ${gs.design} · Local artifact",
+                        projectId = workSession.projectId,
+                        localFilePath = file.absolutePath,
+                        previewMarkdown = if (file.extension in setOf("md", "json")) runCatching { file.readText().take(8000) }.getOrDefault("") else "",
+                    ),
+                )
+            }
+            _state.update {
+                it.copy(
+                    guidedState = it.guidedState.copy(
+                        isBusy = false,
+                        busyLabel = "",
+                        lastZipPath = bundle.zipFile.absolutePath,
+                        lastEmlPath = bundle.emlFile.absolutePath,
+                        lastRunSummary = "Completed ${gs.design}",
+                    ),
+                    toastMessage = "Guided ${gs.design} complete · ZIP & draft saved to Vault",
+                )
+            }
+        }
+    }
+
+    fun shareGuidedBundle(isEml: Boolean) {
+        val path = if (isEml) _state.value.guidedState.lastEmlPath else _state.value.guidedState.lastZipPath
+        if (path.isNullOrBlank()) {
+            notify("Run the guided analysis first to generate the bundle.")
+            return
+        }
+        val file = File(path)
+        if (!file.exists()) {
+            notify("Generated artifact file was not found.")
+            return
+        }
+        val ctx = getApplication<Application>()
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        val mime = if (isEml) "message/rfc822" else "application/zip"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Geneiski analysis package for review")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(Intent.createChooser(intent, if (isEml) "Share email draft (.eml)" else "Share research ZIP").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun saveMsgDocLinks(ctx: Context, map: Map<String, List<String>>) {

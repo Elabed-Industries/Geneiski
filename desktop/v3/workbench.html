@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Geneiski v3 Research Workbench</title>
+<style>body{max-width:960px;margin:32px auto;padding:0 20px;background:#f2f6f4;color:#18383d;font:16px/1.55 system-ui}h1{font:700 2.4rem Georgia;margin:.2em 0}section{padding:22px;background:white;border:1px solid #d2e0dd;border-radius:12px;margin-top:20px}label{display:block}select,input{font:inherit;margin:6px 0 10px;padding:7px;border:1px solid #8fafa9;border-radius:5px;max-width:100%}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}button{padding:9px 14px;background:#155b56;color:white;border:0;border-radius:7px;font:inherit;cursor:pointer;margin:10px 10px 0 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#figure{width:100%;max-height:460px}a{color:#155b56}[hidden]{display:none!important}</style>
+<body><a href="/">← Geneiski Chat</a><header><p>LOCAL RESEARCH WORKSPACE</p><h1>Geneiski v3</h1><p>Inspect a table, declare the study design, and export a reviewable research draft.</p></header>
+<section><h2>Input & design</h2><input id="file" type="file" accept=".csv,.tsv" aria-label="CSV or TSV input"><button id="profile">Inspect locally</button><p>Run an inspection first to see the column names and missing values. Inference requires a declared design.</p>
+<form id="run"><label>Design <select id="design"><option value="describe">Descriptive only</option><option value="independent">Two independent groups · Welch</option><option value="paired">Same units measured twice · Paired t</option></select></label>
+<div class="cols" id="inference" hidden>
+<label>Outcome column <input id="outcome" list="columns"></label><label>Group column <input id="group" list="columns"></label><label>Group A value <input id="group_a"></label><label>Group B value <input id="group_b"></label><label id="pair">Pair ID column <input id="pair_id" list="columns"></label></div><datalist id="columns"></datalist>
+<label><input id="cloud" type="checkbox"> Ask Mistral to draft a discussion from numeric aggregates only</label>
+<button>Run and export</button></form></section>
+<section aria-live="polite"><h2>Results</h2><p id="stage">Ready.</p><p><a id="download" hidden download>Download research ZIP and email draft</a></p><img id="figure" alt="Local analysis figure" hidden><pre id="result"></pre></section>
+<script>
+const s=x=>document.getElementById(x), token="__TOKEN__";
+function view(){s("inference").hidden=s("design").value==="describe";s("pair").hidden=s("design").value!=="paired";}
+view();s("design").onchange=view;
+async function run(profile){
+ const f=s("file").files[0];
+ if(!f||f.size>2097152){s("stage").textContent="Select a CSV/TSV up to 2 MiB.";return;}
+ const buttons=[s("profile"),s("run").querySelector("button")];
+ buttons.forEach(b=>b.disabled=true);s("download").hidden=s("figure").hidden=true;s("result").textContent="";
+ s("stage").textContent=profile?"Inspecting the table locally…":"Running local analysis and building artifacts…";
+ try{
+   const buf=new Uint8Array(await f.arrayBuffer());let raw="";
+   for(let i=0;i<buf.length;i+=8192)raw+=String.fromCharCode(...buf.subarray(i,i+8192));
+   const design=profile?"describe":s("design").value, opts={design};
+   if(design!=="describe"){for(const k of ["outcome","group","group_a","group_b"])opts[k]=s(k).value;if(design==="paired")opts.pair_id=s("pair_id").value;}
+   const resp=await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json","X-Geneiski-Token":token},
+     body:JSON.stringify({prompt:"/analyze "+JSON.stringify(opts),file:{name:f.name,data:btoa(raw)},allow_model:!profile&&s("cloud").checked})});
+   const d=await resp.json();if(!resp.ok)throw Error(d.error||"Local analysis failed.");
+   s("stage").textContent="Completed: "+d.stages.join(" · ").replaceAll("_"," ");
+   s("result").textContent=JSON.stringify(d.result,null,2);
+   s("columns").replaceChildren(...(d.result.profile_columns||[]).map(c=>{const o=document.createElement("option");o.value=c.name;return o;}));
+   s("figure").src="/v3/figure/"+d.id+".svg";s("figure").hidden=false;
+   s("download").href="/artifact/"+d.artifact;s("download").hidden=false;
+ }catch(e){s("stage").textContent=e.message;}
+ finally{buttons.forEach(b=>b.disabled=false);}
+}
+s("profile").onclick=()=>run(true);
+s("run").onsubmit=e=>{e.preventDefault();run(false);};
+</script></body></html>

@@ -212,6 +212,12 @@ def execute(request):
     task = request["task"]
     meta = {"runtime":"CPython", "python":platform.python_version(), "kernel_version": VERSION, "task":task}
     try:
+        if task == "guided_inspect" or task == "guided_analyze":
+            import geneiski_guided
+            p = _check(request["path"])
+            meta.update(input_name=request.get("name", p.name), input_bytes=p.stat().st_size, sha256=_digest(p, start))
+            guided = json.loads(geneiski_guided.execute_guided_json(json.dumps({**request, "path": str(p)})))
+            return {**meta, **guided, "duration_ms": round((time.monotonic()-start)*1000)}
         if task == "calculate":
             result = calculate(request["expression"])
         elif task in REGISTRY:

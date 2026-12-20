@@ -1,0 +1,92 @@
+{
+  "desktop/geneiski.py": {
+    "original": "9976661789a2e4d2db921c27c990b03a216a03bc8d06c48c3d42b28ee3058d20",
+    "patched": "1f85a26a47d9dcfee984be87f3679bd6b334c50c98fe0c8d4bff9f1c80a4253e",
+    "previous": [
+      "fa0254e1a74410c1999881f44c1fd52838c183aa8d79b5b01bce6cb2a59b4c2e",
+      "b9040c77f843743150586c72dc891abc92d7313cd31a698b97dd24c7d5ae7021",
+      "eae60bdc75180fa75826f13b18bbced4dcdf647108809d889a00130ebb2df896"
+    ]
+  },
+  "app/src/main/java/app/eddy/browser/biotech/GeneiskiAgentRuntime.kt": {
+    "original": "de774dc1bc3a77e62b98f980c48a1612c07b16f43ae5086d07d9b45bf130e1cd",
+    "patched": "7d93aaa88ce33e09b2ea1f40a06dc2882055d50efe820da449e7ee4b2eaf0d9c",
+    "previous": "db4c00be8e099ff66c0e5dc8697b6d2f692def4dcde9fa3a1608cab6d3626c28"
+  },
+  "desktop/local_first_router.py": {
+    "original": null,
+    "patched": "501bd1026090bb663bd1d5a13ec8dcce70663d48e78555e3cebe0ca789b7dcb7"
+  },
+  "app/src/main/java/app/eddy/browser/biotech/LocalFirstRouting.kt": {
+    "original": null,
+    "patched": "0004392a8b873cf26468cdb9e4d5bf92034d320279d8248f915647ae7512452b"
+  },
+  "app/src/main/java/app/eddy/browser/biotech/GeneiskiConnections.kt": {
+    "original": "afa1742aad5a4d8c314e2011120ee0a12780041ae0cfac2cab0db21362b12adf",
+    "patched": "7ec273012b5cca0fee148c209b7304be85ad7e5493df3525e9c4e10c5ce25ef5"
+  },
+  "desktop/capability_registry.py": {
+    "original": null,
+    "patched": "5d2f2827b15ef4df555861e51895e57c75bc50406b1b4ee22a3d4b9a45045d2d"
+  },
+  "app/src/main/assets/biogen/local-tool-registry.json": {
+    "original": null,
+    "patched": "01c00feb3b7eaa56710322850616d0ebe3ab3c66c1397efdd11b2653b980dcca"
+  },
+  "desktop/v3/__init__.py": {
+    "original": null,
+    "patched": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "desktop/v3/Dockerfile": {
+    "original": null,
+    "patched": "bf969b188ee8eefff6a3269e3eda7cba7fddad08c7be51976f269ce493a35654",
+    "previous": [
+      "47b362f8b14e6c90a6824c46a604b8b4e22398c338945d2180a12779a67be025"
+    ]
+  },
+  "desktop/v3/pipeline.py": {
+    "original": null,
+    "patched": "ee305ab5c66e0e3bdeff0213c4ffa08f36f0253f5043f5b31902cd0b807f77d7",
+    "previous": [
+      "416234549b8dfc5585e7a75fbf6d1eb77a4bff19d91b3ed1650ae4d13e3af56a"
+    ]
+  },
+  "desktop/v3/artifacts.py": {
+    "original": null,
+    "patched": "fe41bb1109b1b00b446a1e6810d5682aac77b51df28935befb3719781b88caeb",
+    "previous": [
+      "215d15dc82084a800a3891a528247d8a18979fb09690e5d052052ed4bdf0b3a9"
+    ]
+  },
+  "desktop/v3/analysis.py": {
+    "original": null,
+    "patched": "a9329bf31c7a35f8156748a3d758df0a25f62ea71dcfb253a584b2cec4617b2e"
+  },
+  "desktop/v3/worker.py": {
+    "original": null,
+    "patched": "b47132b26686c61c3bd4e953ed59188929ffba7187f3dbd13ce2a915150f0216",
+    "previous": [
+      "ff5b430d800838ff2afed7de0291d89548832e33352edb50c2d7f8ea5d095ae0"
+    ]
+  },
+  "desktop/v3/runner.py": {
+    "original": null,
+    "patched": "42d3ae31fffd0b10fd2c1ef07fc4a971c8652b506727b45e1b00d3dff64befa2"
+  },
+  "desktop/v3/workbench.html": {
+    "original": null,
+    "patched": "b6cadac2481dda468db7c8bdb4d0f9f2cdf58cb4e1faf9d51b79792791a067ea"
+  },
+  "desktop/v3/inspect_table.py": {
+    "original": null,
+    "patched": "6ad0cd288516df678149d20c654c8243f83d69ce712bc06f2f4b05f6fbdf05a6"
+  },
+  "desktop/v3/planner.py": {
+    "original": null,
+    "patched": "8b5c9157abab6a249ec8814e754061026f911f9dc62feca2abadf755845a93b7"
+  },
+  "desktop/v3/guide.html": {
+    "original": null,
+    "patched": "9a6552df10d465a2b6f6befb4031b2212fff30baeea063a0726917f3440511ad"
+  }
+}

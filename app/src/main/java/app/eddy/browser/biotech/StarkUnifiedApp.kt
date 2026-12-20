@@ -20,21 +20,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -44,16 +48,13 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.eddy.browser.browser.BrowserViewModel
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Minimal airy chat-and-projects root composable for STARK BioGen.
@@ -99,11 +101,12 @@ fun StarkBioGenApp(
     onPickFiles: () -> Unit,
 ) {
     val ui by starkVm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
-    var activeSection by remember { mutableStateOf("chat") } // "chat" | "projects"
+    var activeSection by remember { mutableStateOf("chat") } // "chat" | "projects" | "workspace"
     var showCreateProject by remember { mutableStateOf(false) }
 
     LaunchedEffect(ui.toastMessage) {
@@ -117,10 +120,12 @@ fun StarkBioGenApp(
         val activeViewerArtifact = ui.selectedArtifact
 
         if (showCreateProject) {
-            CreateProjectDialog(
+            ProjectFormDialog(
+                title = "New project",
+                confirmLabel = "Create",
                 onDismiss = { showCreateProject = false },
-                onCreate = { name ->
-                    starkVm.createProject(name, "", "")
+                onConfirm = { name, domain, desc ->
+                    starkVm.createProject(name, domain, desc)
                     showCreateProject = false
                 },
             )
@@ -195,7 +200,11 @@ fun StarkBioGenApp(
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         topBar = {
                             StarkTopBar(
-                                title = if (ui.activeWork.messages.isEmpty()) "Geneiski" else ui.activeWork.title,
+                                title = when (activeSection) {
+                                    "workspace" -> "Workspace"
+                                    "projects" -> "Projects"
+                                    else -> if (ui.activeWork.messages.isEmpty()) "Geneiski" else ui.activeWork.title
+                                },
                                 backendOnline = ui.backendOnline,
                                 themeMode = ui.themeMode,
                                 selectedSection = activeSection,
@@ -203,57 +212,103 @@ fun StarkBioGenApp(
                                 onOpenDrawer = { scope.launch { drawerState.open() } },
                                 onNewChat = {
                                     if (activeSection == "projects") showCreateProject = true
-                                    else starkVm.createNewWork()
+                                    else {
+                                        activeSection = "chat"
+                                        starkVm.createNewWork()
+                                    }
                                 },
                             )
                         },
                     ) { innerPadding ->
                         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                            if (activeSection == "connections") {
-                                GeneiskiConnectionsPanel()
-                            } else if (activeSection == "workspace") {
-                                GeneiskiWorkspacePanel(ui,starkVm)
-                            } else if (activeSection == "projects") {
-                                MinimalProjectsView(
-                                    projects = ui.projects,
-                                    workSessions = ui.workSessions,
-                                    onCreateProjectClick = { showCreateProject = true },
-                                    onOpenProjectChat = { project ->
-                                        val existing = ui.workSessions.firstOrNull { it.projectId == project.id }
-                                        if (existing != null) starkVm.selectWork(existing.id)
-                                        else starkVm.createNewWork(projectId = project.id)
-                                        activeSection = "chat"
-                                    },
-                                )
-                            } else {
-                                WorkScreen(
-                                    activeWork = ui.activeWork,
-                                    streamingMessage = ui.streamingMessage,
-                                    draft = ui.composerDraft,
-                                    pendingAttachments = ui.pendingAttachments,
-                                    artifacts = ui.artifacts,
-                                    exportedDocIdsByMessage = ui.exportedDocIdsByMessage,
-                                    exportingMessageId = ui.exportingMessageId,
-                                    exportingFormat = ui.exportingFormat,
-                                    isRunning = ui.isRunningWork,
-                                    jobStage = ui.activeJobStage,
-                                    jobProgress = ui.activeJobProgress,
-                                    localMode = ui.ragOnlyMode,
-                                    onToggleLocalMode = { starkVm.toggleRagOnlyMode(!ui.ragOnlyMode) },
-                                    onDraftChange = starkVm::updateComposerDraft,
-                                    onAttachFiles = onPickFiles,
-                                    onRemoveAttachment = starkVm::removeAttachment,
-                                    onSendPrompt = { starkVm.sendWorkPrompt(it) },
-                                    onStopGeneration = starkVm::stopWorkGeneration,
-                                    onInspectChart = starkVm::openChartInViewer,
-                                    onSaveFigureHd = starkVm::exportChartAs300DpiPng,
-                                    onNotify = starkVm::notify,
-                                    onExportDocument = { msgId, title, md, fmt ->
-                                        starkVm.exportMessageAsDocument(msgId, title, md, fmt)
-                                    },
-                                    onOpenArtifact = starkVm::openArtifactViewer,
-                                    onShareArtifact = starkVm::shareArtifact,
-                                )
+                            when (activeSection) {
+                                "workspace" -> {
+                                    BackHandler { activeSection = "chat" }
+                                    GeneiskiWorkspacePanel(ui, starkVm)
+                                }
+                                "projects" -> {
+                                    BackHandler { activeSection = "chat" }
+                                    ProjectsOverviewScreen(
+                                        ui = ui,
+                                        onCreateProjectClick = { showCreateProject = true },
+                                        onSelectProjectDetail = { proj -> starkVm.selectProject(proj.id) },
+                                        onTogglePinProject = starkVm::togglePinProject,
+                                        onRenameProject = starkVm::renameProject,
+                                        onDeleteProject = starkVm::deleteProject,
+                                        onOpenChat = { workId ->
+                                            starkVm.selectWork(workId)
+                                            activeSection = "chat"
+                                        },
+                                        onCreateChatInProject = { projectId ->
+                                            starkVm.createNewWork(projectId = projectId)
+                                            activeSection = "chat"
+                                        },
+                                        onMoveChatToProject = starkVm::moveWorkToProject,
+                                        onUnlinkChatFromProject = starkVm::unlinkWorkFromProject,
+                                        onRenameChat = starkVm::renameWorkSession,
+                                        onTogglePinChat = starkVm::togglePinWork,
+                                        onDeleteChat = starkVm::deleteWorkSession,
+                                        onOpenArtifact = starkVm::openArtifactViewer,
+                                        onShareArtifact = starkVm::shareArtifact,
+                                        onDeleteArtifact = starkVm::deleteArtifact,
+                                        onGenerateManuscript = { proj, style ->
+                                            starkVm.openManuscriptStudio(proj)
+                                            starkVm.updateManuscriptConfig { it.copy(journalStyle = style) }
+                                            starkVm.generateManuscript()
+                                        },
+                                        onOpenFinalizeZip = starkVm::openFinalizeZip,
+                                        onUpdateFinalizeEmail = starkVm::updateFinalizeEmail,
+                                        onToggleFinalizeSatisfied = starkVm::toggleFinalizeSatisfied,
+                                        onExecuteFinalizeZip = starkVm::executeFinalizeZip,
+                                        onCloseFinalizeZip = starkVm::closeFinalizeZip,
+                                        onShareZipBundle = starkVm::shareZipBundle,
+                                    )
+                                }
+                                else -> {
+                                    WorkScreen(
+                                        activeWork = ui.activeWork,
+                                        streamingMessage = ui.streamingMessage,
+                                        draft = ui.composerDraft,
+                                        pendingAttachments = ui.pendingAttachments,
+                                        artifacts = ui.artifacts,
+                                        exportedDocIdsByMessage = ui.exportedDocIdsByMessage,
+                                        exportingMessageId = ui.exportingMessageId,
+                                        exportingFormat = ui.exportingFormat,
+                                        isRunning = ui.isRunningWork,
+                                        jobStage = ui.activeJobStage,
+                                        jobProgress = ui.activeJobProgress,
+                                        localMode = ui.ragOnlyMode,
+                                        onToggleLocalMode = { starkVm.toggleRagOnlyMode(!ui.ragOnlyMode) },
+                                        onDraftChange = starkVm::updateComposerDraft,
+                                        onAttachFiles = onPickFiles,
+                                        onLoadSamplePreset = starkVm::loadSampleDatasetPreset,
+                                        onRemoveAttachment = starkVm::removeAttachment,
+                                        onSendPrompt = { starkVm.sendWorkPrompt(it) },
+                                        onStopGeneration = starkVm::stopWorkGeneration,
+                                        onInspectChart = starkVm::openChartInViewer,
+                                        onSaveFigureHd = starkVm::exportChartAs300DpiPng,
+                                        onNotify = starkVm::notify,
+                                        onExportDocument = { msgId, title, md, fmt ->
+                                            starkVm.exportMessageAsDocument(msgId, title, md, fmt)
+                                        },
+                                        onOpenArtifact = starkVm::openArtifactViewer,
+                                        onShareArtifact = starkVm::shareArtifact,
+                                        guidedState = ui.guidedState,
+                                        mistralEnabled = remember(ui.showSettings, ui.activeWorkId) {
+                                            GeneiskiConnections(context).enabled
+                                        },
+                                        onInspectTable = { starkVm.inspectAttachedTable(it) },
+                                        onDismissGuided = starkVm::dismissGuidedAnalysis,
+                                        onToggleGuidedDetails = {
+                                            starkVm.updateGuidedConfig { copy(showProfileDetails = !showProfileDetails) }
+                                        },
+                                        onAskMistralPlan = starkVm::requestMistralTablePlan,
+                                        onUpdateGuidedConfig = starkVm::updateGuidedConfig,
+                                        onRunGuidedLocal = starkVm::runGuidedAnalysis,
+                                        onShareGuidedZip = { starkVm.shareGuidedBundle(isEml = false) },
+                                        onShareGuidedEml = { starkVm.shareGuidedBundle(isEml = true) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -263,132 +318,18 @@ fun StarkBioGenApp(
     }
 }
 
-@Composable
-private fun MinimalProjectsView(
-    projects: List<ProjectItem>,
-    workSessions: List<WorkSession>,
-    onCreateProjectClick: () -> Unit,
-    onOpenProjectChat: (ProjectItem) -> Unit,
-) {
-    val palette = LocalStarkPalette.current
-
-    if (projects.isEmpty()) {
-        Box(
-            modifier = Modifier.fillMaxSize().background(palette.bgSheet).padding(horizontal = 32.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.Folder,
-                    contentDescription = null,
-                    tint = palette.textMuted,
-                    modifier = Modifier.size(48.dp),
-                )
-                Text(
-                    "No projects yet",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                Button(
-                    onClick = onCreateProjectClick,
-                    shape = RoundedCornerShape(99.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.ctaPillBg,
-                        contentColor = palette.ctaPillText,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("create_project_button"),
-                ) {
-                    Text("Create project", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().background(palette.bgSheet),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(projects, key = { it.id }) { proj ->
-                val count = workSessions.count { it.projectId == proj.id }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.bgCard)
-                        .clickable { onOpenProjectChat(proj) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Outlined.Folder, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(22.dp))
-                    Text(
-                        proj.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (count > 0) {
-                        Text("$count", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CreateProjectDialog(
-    onDismiss: () -> Unit,
-    onCreate: (String) -> Unit,
-) {
-    val palette = LocalStarkPalette.current
-    var name by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.bgSheet,
-        title = { Text("New project", color = palette.textPrimary) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                singleLine = true,
-                placeholder = { Text("Project name", color = palette.textMuted) },
-                modifier = Modifier.fillMaxWidth().testTag("new_project_name_input"),
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = { if (name.isNotBlank()) onCreate(name.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = palette.ctaPillBg, contentColor = palette.ctaPillText),
-                shape = RoundedCornerShape(99.dp),
-                modifier = Modifier.testTag("confirm_create_project_button"),
-            ) {
-                Text("Create")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = palette.textSecondary)
-            }
-        },
-    )
-}
-
 private data class QuickChipItem(
     val label: String,
     val icon: ImageVector,
     val action: () -> Unit,
     val testTag: String,
 )
+
+private fun formatByteSize(bytes: Int): String = when {
+    bytes >= 1_048_576 -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024 -> String.format(Locale.US, "%.1f KB", bytes / 1_024.0)
+    else -> "$bytes B"
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -408,6 +349,7 @@ private fun WorkScreen(
     onToggleLocalMode: () -> Unit,
     onDraftChange: (String) -> Unit,
     onAttachFiles: () -> Unit,
+    onLoadSamplePreset: (SampleDatasetPreset) -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onSendPrompt: (String) -> Unit,
     onStopGeneration: () -> Unit,
@@ -417,6 +359,16 @@ private fun WorkScreen(
     onExportDocument: (messageId: String, title: String, markdown: String, format: String) -> Unit,
     onOpenArtifact: (ArtifactItem) -> Unit,
     onShareArtifact: (ArtifactItem) -> Unit,
+    guidedState: GuidedAnalysisState,
+    mistralEnabled: Boolean,
+    onInspectTable: (AttachedDataset?) -> Unit,
+    onDismissGuided: () -> Unit,
+    onToggleGuidedDetails: () -> Unit,
+    onAskMistralPlan: () -> Unit,
+    onUpdateGuidedConfig: (GuidedAnalysisState.() -> GuidedAnalysisState) -> Unit,
+    onRunGuidedLocal: () -> Unit,
+    onShareGuidedZip: () -> Unit,
+    onShareGuidedEml: () -> Unit,
 ) {
     val palette = LocalStarkPalette.current
     val context = LocalContext.current
@@ -432,8 +384,15 @@ private fun WorkScreen(
 
     val slashSuggestions = remember(draft) { ChatSlashAndSequenceHelper.matchingCommands(draft) }
 
-    val quickChips = remember(onAttachFiles, onDraftChange) {
+    val quickChips = remember(onAttachFiles, onDraftChange, onInspectTable, pendingAttachments) {
         listOf(
+            QuickChipItem("Guided Table", Icons.Outlined.TableChart, {
+                val hasTable = pendingAttachments.any {
+                    val ext = it.fileName.substringAfterLast('.', "").lowercase(Locale.US)
+                    ext == "csv" || ext == "tsv"
+                }
+                if (hasTable) onInspectTable(null) else onAttachFiles()
+            }, "chip_guided_table"),
             QuickChipItem("Upload File", Icons.Outlined.UploadFile, onAttachFiles, "chip_upload_file"),
             QuickChipItem("Sequence QC", Icons.Outlined.Science, { onDraftChange("/gc ") }, "chip_sequence_qc"),
             QuickChipItem("ORF Map", Icons.Outlined.Description, { onDraftChange("/orf ") }, "chip_orf_map"),
@@ -481,15 +440,99 @@ private fun WorkScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (displayedMessages.isEmpty() && !isRunning) {
-            // Pure airy empty state mirroring reference screenshots 1 & 3
+            // Airy empty state with instant sample dataset starters
             Box(
-                modifier = Modifier.weight(1f).widthIn(max = 760.dp).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    StarkStarburstIcon(size=50.dp,tint=palette.accentCoral)
-                    Text("What are we investigating?",style=MaterialTheme.typography.headlineSmall,color=palette.textPrimary)
-                    Text("Ask a research question or attach your data.",style=MaterialTheme.typography.bodyMedium,color=palette.textSecondary)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    StarkStarburstIcon(size = 50.dp, tint = palette.accentCoral)
+                    Text(
+                        "What are we investigating?",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        "Ask a research question, attach your data, or try a sample dataset.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "SAMPLE DATASETS",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textMuted,
+                    )
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(SampleDatasets.presets, key = { it.id }) { preset ->
+                            val isFasta = preset.fileName.endsWith(".fasta", ignoreCase = true)
+                            Surface(
+                                onClick = { onLoadSamplePreset(preset) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = palette.bgCard,
+                                border = BorderStroke(1.dp, palette.borderSubtle),
+                                modifier = Modifier
+                                    .widthIn(min = 210.dp, max = 250.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("sample_dataset_${preset.id}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            if (isFasta) Icons.Outlined.Science else Icons.Outlined.TableChart,
+                                            contentDescription = null,
+                                            tint = if (isFasta) palette.accentBlue else palette.accentCoral,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            preset.domain,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isFasta) palette.accentBlue else palette.accentCoral,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        preset.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        preset.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -556,6 +599,47 @@ private fun WorkScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            if (msg.routeLabel.isNotBlank() || msg.modelUsed.isNotBlank()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (msg.routeLabel.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(palette.bgCard)
+                                                .border(0.6.dp, palette.borderSubtle, RoundedCornerShape(99.dp))
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(
+                                                msg.routeLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.accentGreen,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    if (msg.modelUsed.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(palette.bgCard)
+                                                .border(0.6.dp, palette.borderSubtle, RoundedCornerShape(99.dp))
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(
+                                                msg.modelUsed,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             if (msg.workflowSteps.isNotEmpty()) {
                                 WorkflowTimelineCard(msg.workflowSteps, msg.cleaningSummary)
                             }
@@ -595,17 +679,40 @@ private fun WorkScreen(
                 }
                 if (isRunning && streamingMessage == null) {
                     item(key = "thinking_indicator") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.bgCard,
+                            border = BorderStroke(0.8.dp, palette.borderSubtle),
+                            modifier = Modifier.fillMaxWidth().testTag("analysis_progress_card"),
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 1.8.dp,
-                                color = palette.textMuted,
-                            )
-                            Text("${jobStage.replace('_', ' ')} · $jobProgress%", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        "Running · ${jobStage.replace('_', ' ')} · ${jobProgress.coerceIn(0, 100)}%",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.textPrimary,
+                                    )
+                                    TextButton(
+                                        onClick = onStopGeneration,
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Text("Stop", color = palette.accentCoral)
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (jobProgress.coerceIn(5, 100)) / 100f },
+                                    color = palette.accentCoral,
+                                    trackColor = palette.borderSubtle,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
@@ -664,17 +771,71 @@ private fun WorkScreen(
                             .border(0.8.dp, palette.borderSubtle, RoundedCornerShape(99.dp))
                             .padding(start = 12.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(att.fileName, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${att.fileName} (${formatByteSize(att.bytes.size)})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         IconButton(onClick = { onRemoveAttachment(att.id) }) {
                             Icon(Icons.Rounded.Close, "Remove ${att.fileName}", tint = palette.textMuted, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
+            val tableAttachment = pendingAttachments.firstOrNull { att ->
+                val ext = att.fileName.substringAfterLast('.', "").lowercase(Locale.US)
+                ext == "csv" || ext == "tsv"
+            }
+            if (tableAttachment != null && !guidedState.isOpen) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onInspectTable(tableAttachment) },
+                        shape = RoundedCornerShape(99.dp),
+                        border = BorderStroke(1.dp, palette.accentCoral.copy(alpha = 0.6f)),
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("inspect_attached_table_button"),
+                    ) {
+                        Icon(Icons.Outlined.TableChart, contentDescription = null, tint = palette.accentCoral, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Inspect & plan ${tableAttachment.fileName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
 
-        // Clean horizontal quick action chips above composer (empty state only, mirrors reference screenshots 1 & 3)
+        if (guidedState.isOpen) {
+            GuidedAnalysisCard(
+                state = guidedState,
+                mistralEnabled = mistralEnabled,
+                onDismiss = onDismissGuided,
+                onToggleDetails = onToggleGuidedDetails,
+                onAskMistralPlan = onAskMistralPlan,
+                onUpdateConfig = onUpdateGuidedConfig,
+                onRunLocal = onRunGuidedLocal,
+                onShareZip = onShareGuidedZip,
+                onShareEml = onShareGuidedEml,
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .heightIn(max = 360.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
+
+        // Clean horizontal quick action chips above composer (empty state only)
         if (displayedMessages.isEmpty() && slashSuggestions.isEmpty()) {
             LazyRow(
                 modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
@@ -702,7 +863,7 @@ private fun WorkScreen(
             }
         }
 
-        // Two-row rounded hairline composer card mirroring reference screenshots 1 & 3
+        // Two-row rounded hairline composer card
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = palette.bgSheet,
@@ -760,6 +921,14 @@ private fun WorkScreen(
                             onClick = onToggleLocalMode,
                             testTag = "composer_local_toggle",
                         )
+                        if (localMode) {
+                            Text(
+                                "Local 0-token",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accentBlue,
+                                modifier = Modifier.padding(start = 2.dp),
+                            )
+                        }
                     }
                     if (isRunning) {
                         IconButton(

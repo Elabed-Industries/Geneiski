@@ -62,11 +62,36 @@ object GeneiskiAgentRuntime {
         } catch (e: Exception) { file.delete(); throw e }
     }
 
-    private fun materialize(context: Context, att: AttachedDataset): File {
+    internal fun materialize(context: Context, att: AttachedDataset): File {
         att.localPath?.let { return File(it) }
         require(att.bytes.size <= SMALL_FILE_BYTES) { "Unstaged input too large" }
         val safe = att.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(100)
         return File(File(context.filesDir,"geneiski_inputs").apply { mkdirs() }, "${UUID.randomUUID()}_$safe").apply { writeBytes(att.bytes) }
+    }
+
+    // External explanations receive aggregate numeric fields, not raw files, names, or memory.
+    private fun numericReport(reports: List<JSONObject>): String {
+        val allowed = setOf("rows","column_count","n_numeric","missing","non_numeric","mean","sample_sd","minimum","maximum",
+            "records","total_bases","total_nucleotides","bases","reads","mean_phred","q30_pct","gc_pct","gc_pct_canonical",
+            "ambiguous_bases","min_length","max_length","min_len","max_len","atom_records","heteroatom_records","models","unique_chain_residue_ids")
+        fun safe(src: JSONObject): JSONObject = JSONObject().apply {
+            allowed.forEach { key -> val v = src.opt(key); if (v is Number && v.toDouble().isFinite()) put(key,v) }
+        }
+        val dst = org.json.JSONArray()
+        reports.take(4).forEach { r ->
+            val obs = r.optJSONObject("observations") ?: JSONObject()
+            val aggregates = safe(obs)
+            obs.optJSONArray("columns")?.let { src ->
+                val cols = org.json.JSONArray()
+                for (i in 0 until minOf(src.length(),12)) {
+                    val row = src.optJSONObject(i) ?: continue
+                    cols.put(safe(row).put("column_index", i+1))
+                }
+                aggregates.put("columns",cols)
+            }
+            dst.put(JSONObject().put("task",r.optString("task")).put("observations",aggregates))
+        }
+        return dst.toString()
     }
 
     suspend fun run(context: Context, prompt: String, attachments: List<AttachedDataset>, projectId: String?, paperText: String, paperTitle: String, paperUrl: String, localOnly: Boolean, memoryContext: String = "", onStageUpdate: suspend (String,Int)->Unit): ChatApiResult = withContext(Dispatchers.IO) {
@@ -75,18 +100,57 @@ object GeneiskiAgentRuntime {
         val artifacts = mutableListOf<String>()
         val reports = mutableListOf<JSONObject>()
         val connector = GeneiskiConnections(context)
-        val catalogContext = runCatching { SkillCatalog { context.assets.open("biogen/skills-index.json").bufferedReader().use { it.readText() } }.context(prompt) }.getOrDefault("")
-        var calculation = prompt.trim().let { when { it.startsWith("/python ") -> it.removePrefix("/python "); it.startsWith("/calc ") -> it.removePrefix("/calc "); else -> null } }
-        if (calculation == null && attachments.isEmpty() && !localOnly && connector.enabled &&
-            Regex("^\\s*(calculate|compute|evaluate)\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)) {
-            onStageUpdate("PLAN_NUMERIC_ACTION",8)
-            calculation = try { connector.planCalculation(prompt) } catch(e: CancellationException) { throw e }
-                catch(e: Exception) { return@withContext ChatApiResult(run,"The model could not produce a valid numeric expression. Use /calc with numbers and operators. No computation ran.","None","Needs input",null,emptyList(),emptyList(),completed=false) }
+        val canModel = !localOnly && connector.enabled
+        var decision = LocalFirstRouting.choose(prompt, attachments.map { it.fileName }, canModel)
+        if (prompt.trim().lowercase() in setOf("/skills","/tools","/registry")) {
+            val counts = runCatching {
+                val idx = context.assets.open("biogen/skills-index.json").bufferedReader().use { JSONObject(it.readText()) }
+                val toolRegistry = context.assets.open("biogen/local-tool-registry.json").bufferedReader().use { JSONObject(it.readText()) }
+                val arr=toolRegistry.getJSONArray("tools")
+                val names=(0 until arr.length()).map { arr.getJSONObject(it).getString("id") }
+                "Local executable tools: " + names.joinToString(", ") + ". Catalog entries: " + idx.getJSONArray("skills").length() + " (metadata, not all runnable)."
+            }.getOrDefault("Tool inventory unavailable.")
+            return@withContext ChatApiResult(run,counts,"None","Local registry",null,emptyList(),emptyList(),completed=true)
         }
-        val eligible = attachments.filter { GeneiskiPythonRuntime.taskFor(it.fileName) != null }
-        val inputRequired = attachments.isNotEmpty()
-        val remoteInterpret = !localOnly && connector.enabled && (calculation == null) &&
-            (eligible.isEmpty() || Regex("\\b(interpret|explain|discuss|summari[sz]e|manuscript)\\b",RegexOption.IGNORE_CASE).containsMatchIn(prompt))
+        if (decision.reason == "ambiguous_attachment_request" && canModel && attachments.size == 1) {
+            val name=attachments.single().fileName
+            val expected=GeneiskiPythonRuntime.taskFor(name)
+            if (expected != null) {
+                val registry = context.assets.open("biogen/local-tool-registry.json").bufferedReader().use { JSONObject(it.readText()) }
+                val choices=registry.getJSONArray("tools")
+                val compatible=(0 until choices.length()).map { choices.getJSONObject(it) }.filter {
+                    it.optString("id")==expected && it.optString("execution")=="local"
+                }.associate { it.getString("id") to it.getString("description") }
+                if (compatible.isNotEmpty()) {
+                    onStageUpdate("SELECT_REGISTERED_TOOL",9)
+                    val selected = try { connector.chooseRegisteredTool(prompt,compatible) }
+                        catch(e: CancellationException) { throw e }
+                        catch(_ : Exception) { null }
+                    if (selected == expected) decision = LocalFirstRouting.Decision("local","model_selected_registered_tool")
+                }
+            }
+        }
+        fun blocked(message: String) = ChatApiResult(run,message,"None","Routing",null,emptyList(),emptyList(),completed=false)
+        when (decision.mode) {
+            "needs_input" -> return@withContext blocked("No task was run: " + decision.reason + ". Select a registered tool or attach a matching file.")
+            "needs_runtime" -> return@withContext blocked("Requested workflow is not a registered local QC task. No analysis or external request was run.")
+            "guided" -> return@withContext blocked("Use the Inspect & plan button above the composer to review the table structure and study design before running.")
+            "memory" -> return@withContext if (memoryContext.isBlank()) blocked("No relevant local project memory found.")
+                else ChatApiResult(run,memoryContext.take(1600),"SQLite","Local result retrieval",null,emptyList(),emptyList(),completed=true)
+            "cloud" -> {
+                onStageUpdate("MODEL_SYNTHESIS",85)
+                return@withContext try {
+                    val (answer,model) = connector.synthesize(prompt,"","")
+                    ChatApiResult(run,answer,model,"External model",null,emptyList(),emptyList(),completed=true)
+                } catch(e: CancellationException) { throw e }
+                catch(_ : Exception) { blocked("External model unavailable. No local analysis was performed.") }
+            }
+        }
+        val calculation = decision.expression
+        val eligible = if (calculation == null) attachments.filter { GeneiskiPythonRuntime.taskFor(it.fileName) != null } else emptyList()
+        if (calculation == null && eligible.size != attachments.size)
+            return@withContext blocked("This format is not registered for on-device analysis.")
+        val remoteInterpret = decision.mode == "hybrid"
         onStageUpdate("ROUTING", 12)
         steps += WorkflowStepUi("route",1,"Route and inspect","Local registry + skill retrieval","completed",
             "${eligible.size} executable file(s); ${attachments.size-eligible.size} non-CPython file(s). Reference matches are advisory.")
@@ -127,28 +191,16 @@ object GeneiskiAgentRuntime {
                 val failed = reports.any { it.optString("status") != "completed" }
                 val remaining = attachments.filterNot { it in eligible }
                 val limitations = if(remaining.isNotEmpty()) "\n\nNot analyzed by CPython: ${remaining.joinToString { it.fileName }}. Use an eligible registered workflow or laptop/Galaxy." else ""
-                val advanced = !failed && attachments.size == 1 && eligible.size == 1 &&
-                    eligible.first().bytes.isNotEmpty() && GeneiskiPythonRuntime.taskFor(eligible.first().fileName) == "tabular_qc" &&
-                    Regex("\\b(welch|volcano|kaplan|survival|permanova|manhattan|stouffer|mofa|snf|deconvolution)\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)
-                val omics = if (advanced) runCatching {
-                    UnifiedOmicsRouter.executeWithChart(prompt, eligible.first().bytes.toString(Charsets.UTF_8))
-                } else null
-                val needsExternal = Regex("\\b(docking|molecular dynamics|deseq2|alignment|assembly|fastqc|variant calling|single-cell|scanpy|gromacs|alphafold)\\b",RegexOption.IGNORE_CASE).containsMatchIn(prompt)
-                val pendingNotice = if(needsExternal) "\n\nThe file-level QC above ran; the requested advanced workflow needs its actual tool/runtime (e.g. Galaxy or laptop). No advanced computation has been claimed." else ""
-                val combined = summary + pendingNotice + (omics?.getOrNull()?.first?.let { "\n\n### Existing omics engine\n" + it.payload.take(6000) } ?: "")
-                if (advanced) steps += WorkflowStepUi("omics",steps.size+1,"Omics analysis","Existing Kotlin engine",if(omics?.isSuccess==true) "completed" else "failed",omics?.exceptionOrNull()?.message.orEmpty())
+                val combined = summary
                 val answer = if (remoteInterpret && !failed) {
                     onStageUpdate("MODEL_SYNTHESIS",85)
-                    try { val (a,m) = connector.synthesize(prompt,combined,catalogContext + "\n" + memoryContext.take(1200)); steps += WorkflowStepUi("model",steps.size+1,"Synthesis","Bounded report only","completed",m); a+"\n\n---\n"+combined }
+                    try { val (a,m) = connector.synthesize(prompt,numericReport(reports),""); steps += WorkflowStepUi("model",steps.size+1,"Synthesis","Bounded report only","completed",m); a+"\n\n---\n"+combined }
                     catch(e: CancellationException) { throw e }
                     catch(e: Exception) { combined+"\n\nModel unavailable: ${e.message?.take(180)}" }
                 } else combined
-                return@withContext ChatApiResult(run,answer+limitations,"CPython", "Local deterministic execution",null,steps,listOfNotNull(omics?.getOrNull()?.second),generatedArtifactPaths=artifacts,completed=!failed && !needsExternal && remaining.isEmpty() && (!advanced || omics?.isSuccess==true))
+                return@withContext ChatApiResult(run,answer+limitations,"CPython", "Local deterministic execution",null,steps,emptyList(),generatedArtifactPaths=artifacts,completed=!failed && remaining.isEmpty())
             }
-            val large = attachments.filter { it.bytes.isEmpty() }
-            if(large.isNotEmpty()) return@withContext ChatApiResult(run,"These files were staged on disk, but no registered on-device parser is available: ${large.joinToString { it.fileName }}. Use an appropriate laptop or Galaxy workflow. No analysis was performed.","None","Needs runtime",null,steps,emptyList(),completed=false)
-            if(localOnly && !inputRequired) return@withContext ChatApiResult(run,"No executable local task identified. Use /calc, /python with a numerical expression, attach CSV/TSV/FASTA/FASTQ/PDB, or query your local RAG.","None","Local only",null,steps,emptyList(),completed=false)
-            StarkUnifiedHub.executeUnifiedWork(prompt, attachments, projectId, paperText, paperTitle, paperUrl, onStageUpdate, context, localOnly, catalogContext + "\n" + memoryContext.take(1200))
+            blocked("No registered local task completed.")
         } finally { memory.close() }
     }
 }

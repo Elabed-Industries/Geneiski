@@ -888,12 +888,11 @@ fun StarkDrawerContent(
 
             Spacer(Modifier.height(14.dp))
 
-            // Primary minimal nav items (Chat & Projects)
+            // Primary nav items (Chat, Projects, Workspace)
             listOf(
                 Triple("chat", "Chat", Icons.Outlined.ChatBubbleOutline),
                 Triple("projects", "Projects", Icons.Outlined.Folder),
-                Triple("workspace", "Workspace", Icons.Outlined.Folder),
-                Triple("connections", "Connections", Icons.Rounded.Settings),
+                Triple("workspace", "Workspace", Icons.Outlined.AutoAwesomeMosaic),
             ).forEach { (id, label, icon) ->
                 val selected = activeSection == id
                 Row(
@@ -964,7 +963,13 @@ fun StarkDrawerContent(
             HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 8.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenSettings)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("drawer_settings_button"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -978,16 +983,21 @@ fun StarkDrawerContent(
                     ) {
                         StarkStarburstIcon(size = 18.dp, tint = palette.textPrimary)
                     }
-                    Text(
-                        "STARK BioGen",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
-                    )
+                    Column {
+                        Text(
+                            "Settings & Connections",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            "Models, accounts & preferences",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textMuted,
+                        )
+                    }
                 }
-                IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("drawer_settings_button")) {
-                    Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = palette.textPrimary, modifier = Modifier.size(22.dp))
-                }
+                Icon(Icons.Outlined.Settings, contentDescription = "Open Settings", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
             }
         }
     }

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "tools": [
+    {
+      "id": "calculate",
+      "description": "Validated local arithmetic only",
+      "extensions": [],
+      "execution": "local"
+    },
+    {
+      "id": "tabular_qc",
+      "description": "Descriptive CSV/TSV quality inventory: missing values, numeric summary and row counts; never inferential testing or data modification.",
+      "extensions": [
+        ".csv",
+        ".tsv"
+      ],
+      "execution": "local"
+    },
+    {
+      "id": "fasta_qc",
+      "description": "Basic file-level FASTA record counts, lengths and aggregate GC; no sequence editing or generation.",
+      "extensions": [
+        ".fa",
+        ".fasta",
+        ".fna"
+      ],
+      "execution": "local"
+    },
+    {
+      "id": "fastq_qc",
+      "description": "Basic file-level four-line FASTQ counts and read quality metrics; no modification.",
+      "extensions": [
+        ".fq",
+        ".fastq"
+      ],
+      "execution": "local"
+    },
+    {
+      "id": "pdb_qc",
+      "description": "PDB coordinate file inventory of atoms, chains and models; does not predict structure, dock, or simulate.",
+      "extensions": [
+        ".pdb"
+      ],
+      "execution": "local"
+    }
+  ]
+}
