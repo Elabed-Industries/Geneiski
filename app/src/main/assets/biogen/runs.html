@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; frame-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'">
+<title>BioGen Research Runs</title><link rel="stylesheet" href="runs.css"><link rel="stylesheet" href="stat.css"><link rel="stylesheet" href="skills.css"></head>
+<body>
+<header><div class="wrap"><div class="row"><b class="logo">STARK <span>BioGen</span></b><span class="push badge" id="mode">On device</span></div>
+<nav aria-label="Research workspace"><button data-tab="statistics" class="active" aria-current="page">Stats</button><button data-tab="lab">Genes</button><button data-tab="runs">History</button><button data-tab="cloud">Connect</button><button data-tab="skills" hidden>Skills</button><button data-tab="directory" hidden>Tools</button></nav></div></header>
+<main class="wrap">
+<div id="alert" role="status" hidden></div>
+<section id="lab" hidden>
+<div class="row"><h1>Review a contrast</h1><button id="demo" class="push">Try example</button></div>
+<p>Check published differential results, adjust raw p-values and compare revisions.</p>
+<div class="grid"><article>
+<div class="row"><b>01 &nbsp; Research task</b><button id="reset" class="push">New</button></div>
+<label for="goal">Objective</label><textarea id="goal" rows="2" maxlength="500" dir="auto">Review effect directions and sensitivity to the FDR cutoff.</textarea>
+<label for="upload">Complete CSV or TSV · 4 MB max</label><input id="upload" type="file" accept=".csv,.tsv,.txt,text/plain,text/csv,text/tab-separated-values">
+<div id="origin" class="notice">No table selected</div>
+<small>Use feature, log2fc, pvalue or gene, log2FoldChange, pvalue. Include all tested rows, with raw p-values. No missing values.</small>
+<label for="source">Provenance and study design</label><textarea id="source" rows="2" maxlength="500" placeholder="Accession, version, study, date and processing"></textarea>
+<label for="alpha">BH significance level</label><input type="number" id="alpha" min="0.000001" step="any" max="0.25" value="0.05">
+<label class="line"><input type="checkbox" id="ai"> Ask Qwen to choose a follow-up check</label>
+<small>Optional. Sends the objective and aggregate counts to Singapore. Keep identifiers out of the objective. Configure in Galaxy.</small>
+<button id="start" class="primary full">Start analysis →</button>
+<small>Local storage is unencrypted. Use non-sensitive data only.</small>
+</article>
+<article id="result"><b>02 &nbsp; Analysis plan</b><div id="steps"></div><div id="details"></div></article></div>
+</section>
+<section id="statistics">
+<div class="row"><h1>Analyze your data</h1><span class="push st-badge">On device · 0 AI tokens</span></div>
+<p>Upload a spreadsheet, check your data, confirm how it was collected, then get a recommended test and publication figures.</p>
+<div class="guided-steps" aria-label="Analysis progress">
+<button id="stStepData" aria-current="step">1 · Data</button><button id="stStepDesign" disabled>2 · Question</button><button id="stStepReview" disabled>3 · Review</button><button id="stStepResults" disabled>4 · Results</button></div>
+<details class="power-panel"><summary>Planning a study? Estimate sample size</summary>
+<small>Normal approximation, two-sided, equal allocation. Effect must come from a prespecified scientifically meaningful difference and a justified SD. For paired design use SD of paired differences. Confirm with exact t-based or design-specific power before recruitment.</small>
+<div class="row"><div><label for="stPowerDesign">Design</label><select id="stPowerDesign"><option value="independent">Two equal groups</option><option value="paired">Paired</option></select></div>
+<div><label for="stEffect">Standardized difference</label><input id="stEffect" type="number" value="0.5" step="any"></div>
+<div><label for="stAlpha">Alpha</label><input id="stAlpha" type="number" value="0.05" step="any"></div>
+<div><label for="stTarget">Target power</label><input id="stTarget" type="number" value="0.8" step="any"></div>
+<div><label for="stLoss">Attrition fraction</label><input id="stLoss" type="number" value="0.1" step="any"></div></div>
+<button id="stPowerRun">Calculate</button><div id="stPowerOutput" aria-live="polite"></div></details>
+<div class="st-grid">
+<div>
+<article id="stDataCard">
+<div class="row"><h2>1. Add your data</h2><button id="stClear" class="push">Start over</button></div>
+<label for="stFile">Choose your spreadsheet (Excel, CSV or TSV)</label>
+<input type="file" id="stFile" accept=".xlsx,.tsv,.csv,.txt,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+<small>Up to 4 MB. One header row, values only. Remove personal identifiers. Data stays in memory until you clear or close the screen.</small>
+<label for="stSample">No file yet? Try a simulated example</label><select id="stSample"><option value="">Choose an example…</option><option value="groups">Three independent groups</option><option value="pair">Matched measurements</option><option value="cat">Sparse 2 × 2 table</option><option value="correlation">Linear relationship</option><option value="curve">Four-parameter curve</option></select>
+<div id="stStatus" aria-live="polite"></div>
+<div id="sheetWrap" hidden><label for="stSheet">Worksheet</label><select id="stSheet"></select></div>
+<div id="stAudit"></div><div id="stProfile"></div>
+<div id="stAuditTools" hidden><div class="row">
+<button id="stSaveAudit">Inspection JSON</button><button id="stSaveAuditText">Inspection TXT</button></div>
+<small id="stAuditNote">Available even when plotting is blocked. No raw table attached.</small></div>
+<button id="stContinueDesign" class="primary full" hidden>Continue to study question</button>
+</article>
+<article id="stDesign" hidden>
+<h2>2. What do you want to find out?</h2><p>A question is suggested from your columns. Confirm that it matches how your data was collected.</p>
+<label for="stKind">Study question</label>
+<select id="stKind">
+<optgroup label="Common questions"><option value="describe">Summarize measurements</option><option value="one">Compare with a known reference value</option>
+<option value="groups">Compare different groups (e.g. control vs treatment)</option><option value="pair">Compare before and after (same subjects)</option>
+<option value="repeat">Compare 3 or more measures of the same subjects</option><option value="correlation">Are two measurements related?</option>
+<option value="cat">Compare category proportions</option><option value="binary">Compare paired yes/no outcomes</option></optgroup><optgroup label="Specialized analyses"><option value="curve">Fit a dose-response curve (4PL)</option><option value="pca">Principal component analysis</option><option value="ols">Multiple linear regression</option><option value="twoway">Balanced two-way ANOVA</option><option value="roc">ROC &amp; AUC (0/1 outcome)</option><option value="km">Kaplan–Meier &amp; log-rank</option><option value="meta">Meta-analysis (effect and SE)</option></optgroup></select><p class="design-hint" id="stDesignHint" aria-live="polite"></p>
+<div id="stZBox" hidden><label for="stZ">Factor / Group</label><select id="stZ"></select></div>
+<div id="stThresholdBox" hidden><label for="stThreshold">Prespecified score threshold (optional)</label><input id="stThreshold" type="number" step="any"></div>
+<div id="stXBox"><label for="stX">X</label><select id="stX"></select></div>
+<div id="stYBox"><label for="stY">Y</label><select id="stY"></select></div>
+<div id="stCols" hidden></div>
+<div id="stMuBox" hidden><label for="stMu">Reference value</label><input id="stMu" type="number" step="any" value="0"></div>
+<div id="stRankBox"><label for="stRank">Target of comparison</label><select id="stRank"><option value="0">Means · quantitative scale</option><option value="1">Ranks · ordered numeric scores</option></select></div>
+<p id="stDetected" class="design-hint"></p><details id="stAdvancedDesign"><summary>Optional checks: ID, batch, range and provenance</summary><label for="stID">Subject ID · optional uniqueness check</label><select id="stID"></select>
+<div id="stBatchBox" hidden><label for="stBatch">Batch or site · optional confounding check</label><select id="stBatch"></select></div>
+<div id="stBounds"><label>Permitted outcome range · optional</label><div class="row"><input type="number" step="any" id="stMin" placeholder="Minimum" aria-label="Minimum"><input type="number" step="any" id="stMax" placeholder="Maximum" aria-label="Maximum"></div><small>Applies to every selected condition for matched data.</small></div>
+<label for="stSource">Source, design and units · optional</label><input id="stSource" maxlength="400" placeholder="Study ID, version, groups and units"></details><button id="stContinueReview" class="primary full">Review recommended analysis</button>
+</article>
+</div>
+<div>
+<article id="stPlan" hidden><h2>3. Review before analyzing</h2>
+<div id="stAdvice" aria-live="polite"><p>Import a table or try a simulated example. The advisor looks at your question, column types, group sizes and pairing.</p></div>
+<div id="stApproval" hidden>
+<label id="stExclude" class="line"><input id="stOmit" type="checkbox">Use only complete rows</label>
+<label id="stAccept" class="line"><input id="stOK" type="checkbox">I confirm the study design, independence or pairing, and the checks above.</label>
+<button id="stRun" class="primary full">Run analysis and create figure</button>
+</div>
+<p id="stError" role="alert"></p></article>
+<article id="stOutput" hidden>
+<div class="row"><h2>4. Results and figures</h2><span class="st-badge push" id="stN"></span></div>
+<div id="stOverview"></div>
+<label for="stFigure">Figure</label><select id="stFigure"></select><div id="stPlot"></div>
+<details><summary>Figure options</summary>
+<label for="stTitle">Title</label><input id="stTitle" maxlength="65">
+<div class="row"><div><label for="stXL">X label and unit</label><input id="stXL" maxlength="55"></div><div><label for="stYL">Y label and unit</label><input id="stYL" maxlength="50"></div></div>
+<label for="stColor">Palette</label><select id="stColor"><option value="#087363">Teal</option><option value="#3458ad">Indigo</option><option value="#883942">Burgundy</option></select>
+</details>
+<div class="row"><button id="stSVG" class="primary">Download figure (SVG)</button><button id="stText">Download report</button><button id="stJson">Analysis JSON</button><button id="stPaper">Manuscript draft</button></div>
+<small id="stNote"></small><div id="stResults"></div>
+</article>
+</div></div>
+<small>Statistical methods v2 · Results are exploratory. Export before leaving. Existing Analysis history is separate.</small>
+</section>
+
+<section id="runs" hidden><h1>Run history</h1><p>Inputs and checkpoints stay on this device. A revision keeps its parent unchanged.</p><div id="past"></div></section>
+<section id="cloud" hidden><h1>Connections</h1><p>Keys stay in this screen's memory for up to 30 minutes. Leaving Runs clears both connections.</p>
+<article><div class="row"><b>Galaxy</b><button id="leave" class="push">Disconnect all</button></div>
+<label for="site">Server</label><select id="site"><option>usegalaxy.org</option><option>usegalaxy.eu</option><option>usegalaxy.org.au</option></select>
+<div id="loginBox"><label for="gkey">Galaxy API key</label><input id="gkey" autocomplete="off" type="password" maxlength="256">
+<small>Get your key from Galaxy → User → Preferences → Manage API Key on the same server.</small></div>
+<div class="row"><button id="version">Check server</button><button id="login" class="primary">Connect</button></div>
+<p id="ginfo" role="status"></p>
+<div id="linked" hidden><div class="row"><button id="histories">Histories</button><button id="contents">Tables</button><button id="jobs">Jobs</button><button id="refresh">Refresh</button></div>
+<label class="line"><input type="checkbox" id="autopoll"> Refresh visible jobs every 30s</label><p id="current"></p><div id="remote"></div><div class="row"><button id="prev">Previous</button><button id="next">Next</button></div></div>
+</article>
+<article><b>Qwen 3.7 Flash</b><p>Choose an extra review step from three predefined options. One call per requested review, up to 12 calls per session.</p>
+<label for="ws">Singapore workspace ID</label><input id="ws" autocomplete="off" maxlength="96">
+<label for="qkey">DashScope API key</label><input type="password" id="qkey" autocomplete="off" maxlength="256">
+<button id="configure" class="primary full">Configure Qwen</button><small id="aiStatus">Off by default. Credentials are checked at review time.</small></article></section>
+<section id="skills" hidden>
+<div class="row"><h1>Find a skill or workflow</h1><span class="st-badge push">Library · Offline</span></div>
+<p>Describe the task you want to perform. Browse methods, check requirements and build a research checklist. Choose a library or run a supported local tool. References are not installed packages.</p>
+<div id="skillSummary" class="skill-summary" aria-live="polite">Loading the local skill catalog…</div>
+<article id="seqQC"><div class="row"><h2>Sequence quality inspection</h2><span class="skill-label linked push">Runs locally</span></div><p>Check FASTA and FASTQ structure, sequence composition and read quality before downstream analysis.</p><button id="seqOpen" class="primary">Inspect a sequence file</button><div id="seqPanel" hidden><label for="seqFormat">File format</label><select id="seqFormat"><option value="auto">Auto-detect</option><option value="fasta">FASTA</option><option value="fastq">FASTQ (4-line, Phred+33)</option></select><label for="seqAlphabet">Sequence alphabet</label><select id="seqAlphabet"><option value="dna">DNA (IUPAC)</option><option value="rna">RNA (IUPAC)</option><option value="protein">Protein</option></select><label for="seqFile">Plain text file (up to 5 MB)</label><input id="seqFile" type="file" accept=".fa,.fasta,.fna,.faa,.fq,.fastq,.txt"><label for="seqText">Or paste sequence text</label><textarea id="seqText" rows="5" placeholder=">sequence_1"></textarea><div class="row"><button id="seqDemo">Synthetic example</button><button id="seqRun" class="primary">Inspect now</button><button id="seqClear">Clear</button></div><p id="seqError" role="alert"></p><div id="seqResults" hidden><div id="seqSummary" class="skill-summary"></div><p id="seqWarnings"></p><p id="seqTableNote"></p><div class="seq-table"><table><thead><tr><th>ID</th><th>Length</th><th>GC %</th><th>Ambiguous</th><th>Mean Q</th></tr></thead><tbody id="seqRows"></tbody></table></div><button id="seqExport">Export QC JSON</button><p><small>Research QC only. Does not replace FastQC, library-level QC or alignment checks. GC denominator is canonical nucleotides; ambiguity and invalid characters are separate. FASTQ quality encoding must be Phred+33.</small></p></div></div></article><article id="skillBrowse">
+<label for="skillQuery">What do you want to do?</label>
+<input id="skillQuery" type="search" placeholder="e.g. RNA-seq, survival, PCA, docking" autocomplete="off">
+<div class="skill-filters"><div><label for="skillSource">Library</label><select id="skillSource"><option value="">All libraries</option></select></div><div><label for="skillFamily">Field</label><select id="skillFamily"><option value="">All fields</option></select></div>
+<div><label for="skillMode">Capability</label><select id="skillMode"><option value="">All skills</option><option value="workflow">Workflow templates</option><option value="linked">Related app capabilities</option><option value="external">External runtime required</option></select></div></div>
+<p id="skillHits" aria-live="polite"></p>
+<div id="skillCards" class="skill-cards"></div>
+<div class="row skill-pager"><button id="skillPrev">Previous</button><span id="skillPage"></span><button id="skillNext">Next</button></div>
+</article>
+<article id="skillDetail" hidden tabindex="-1">
+<button id="skillBack">‹ Back to library</button>
+<div id="skillDetailBody"></div>
+<div class="row" id="skillActions"></div>
+<details id="skillGuide"><summary>Read original methodological reference</summary><p>Imported scientific text is a reference only. Review version compatibility and verify each method before use. Code is not executed.</p><div id="skillDocText"></div><div id="skillExtra" hidden><button id="skillLoadRefs">Load supporting documents</button><label for="skillRefSelect">Supporting reference document</label><select id="skillRefSelect" disabled></select><div id="skillRefText"></div></div></details>
+<section id="skillPlan" hidden>
+<h2>Workflow checklist</h2><p>These are planned research steps, not completed compute jobs. Mark progress yourself after verifying outputs. Only status is stored on this device.</p>
+<div class="row"><strong id="skillProgress"></strong><button id="skillExport" class="push">Export plan JSON</button><button id="skillReset">Reset status</button></div>
+<progress id="skillProgressBar" max="1" value="0"></progress><div id="skillTasks"></div>
+</section>
+</article>
+<p class="skill-notice" id="skillError" role="alert"></p>
+<small>BioSkills (MIT, GPTomics) and Scientific Agent Skills (MIT, K-Dense Inc.): supplied snapshots, not verified current versions. Underlying tools may have separate licenses. STARK plans are authored checklists. No imported package or script is executed.</small>
+</section>
+<section id="directory" hidden><h1>Tool directory</h1><p>Reference catalog only. Browse 233 entries by name or purpose.</p><input type="search" id="search" aria-label="Search catalog" placeholder="Search tools"><select id="filter" aria-label="Category"></select><p id="matches"></p><div class="grid" id="cards"></div></section>
+<footer>BioGen · Exploratory research · Verify upstream design and replication</footer>
+</main><script src="runs.js"></script><script src="statui.js"></script><script src="sequenceqc.js"></script><script src="skills.js"></script></body></html>

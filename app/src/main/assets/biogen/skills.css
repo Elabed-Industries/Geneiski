@@ -1,0 +1,33 @@
+/* Offline skill library. Plain text guides are never interpreted as markup. */
+#skills{margin-bottom:28px}
+.skill-summary{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.skill-summary .metric{padding:10px 13px;min-width:96px;flex:1;flex-basis:26%!important}
+.skill-summary b{display:block;font-size:21px;color:#165b53}
+.skill-summary small{margin:0}
+.skill-filters{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.skill-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:10px}
+.skill-card{display:flex;flex-direction:column;gap:5px;border:1px solid #d7e2e4;border-radius:13px;padding:13px;background:#fbfdfc;text-align:left;min-width:0}
+.skill-card:hover{border-color:#4a9fa5}
+.skill-card h2{font-size:16px;margin:2px 0;color:#17343d}
+.skill-card p{font-size:13px;margin:2px 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.skill-label{font-size:11px;line-height:1.4;font-weight:700;color:#506969;background:#edf2f1;padding:4px 7px;border-radius:7px;align-self:flex-start}
+.skill-label.linked{color:#135f53;background:#dcefe9}
+.skill-label.workflow{color:#5b427b;background:#ece7f6}
+.skill-pager{justify-content:center;margin-top:16px}
+#skillDetail{scroll-margin-top:10px}
+#skillDetail h2{margin-top:12px;margin-bottom:4px}
+#skillDetail .row button{max-width:100%}
+#skillDetailBody p{overflow-wrap:anywhere}
+#skillGuide{border:1px solid #d8e5e3;border-radius:10px;padding:10px 13px;margin:18px 0}
+#skillGuide summary{cursor:pointer;font-weight:650;color:#08685b}
+#skillDocText pre{font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;border-radius:9px;background:#eef4f3;padding:12px}
+.skill-task{padding:12px 0;border-top:1px solid #e1ebea;display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,155px);align-items:center;gap:10px}
+.skill-task strong{font-size:14px}.skill-task select{margin:0;font-size:13px}
+#skillTasks small{margin-top:3px}
+.skill-notice{color:#963b30}
+#skillProgressBar{accent-color:#136c62}
+@media(max-width:420px){.skill-cards{grid-template-columns:1fr}.skill-filters{grid-template-columns:1fr}.skill-task{grid-template-columns:1fr}.skill-summary .metric{min-width:80px}}
+.skill-task button{display:block;min-height:36px;font-size:12px;margin-top:6px;padding:6px 9px}
+
+#skillRefText pre{font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;border-radius:9px;background:#eef4f3;padding:12px}
+.seq-table{overflow-x:auto;margin:12px 0}.seq-table table{min-width:455px}#seqError{color:#963b30}#seqQC textarea{width:100%;min-height:100px}#seqQC h2{font-size:17px}#seqPanel label{display:block;margin-top:10px}#seqSummary .metric{min-width:110px}

@@ -1,0 +1,10 @@
+*.iml
+.gradle/
+**/build/
+local.properties
+.env
+keystore.properties
+*.keystore
+app/google-services.json
+__pycache__/
+*.pyc

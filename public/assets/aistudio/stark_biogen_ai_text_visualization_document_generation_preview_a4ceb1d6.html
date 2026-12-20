@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>STARK BioGen — AI Text Visualization &amp; Document Generation Preview</title>
+<style>
+  :root {
+    --bg: #1b1a19; --card: #242321; --elev: #2c2a28;
+    --border: rgba(255,255,255,0.1); --text-1: #eceae5; --text-2: #b8b5ad;
+    --accent: #da7756;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text-1);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+    display: flex; flex-direction: column; min-height: 100vh;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 22px; border-bottom: 1px solid var(--border);
+    background: rgba(27,26,25,0.92); position: sticky; top: 0; z-index: 5;
+  }
+  .brand { font-family: Georgia, serif; font-size: 18px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
+  .pill { font-size: 12px; color: var(--text-2); border: 1px solid var(--border); padding: 4px 10px; border-radius: 99px; }
+  main { max-width: 820px; width: 100%; margin: 22px auto 96px; padding: 0 18px; display: flex; flex-direction: column; gap: 18px; }
+  .msg-user { align-self: flex-end; max-width: 80%; background: var(--elev); border: 1px solid var(--border); padding: 12px 16px; border-radius: 18px; font-size: 14.5px; }
+  .msg-ai { background: transparent; padding: 6px 2px; }
+  .ai-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); margin-bottom: 8px; font-weight: 600; }
+  .ai-prose { font-size: 15px; line-height: 1.72; color: var(--text-1); }
+  .ai-prose h1 { font-size: 21px; font-weight: 600; margin: 14px 0 8px; }
+  .ai-prose h2 { font-size: 17px; font-weight: 600; margin: 16px 0 6px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 4px; }
+  .ai-prose h3 { font-size: 15px; font-weight: 600; margin: 12px 0 4px; color: #e2b89b; }
+  .ai-prose p { margin: 8px 0; }
+  .ai-prose ul, .ai-prose ol { margin: 8px 0 10px 22px; }
+  .ai-prose li { margin: 4px 0; }
+  .ai-prose blockquote { margin: 10px 0; padding: 8px 14px; border-left: 3px solid var(--accent); background: rgba(218,119,86,0.08); border-radius: 0 8px 8px 0; color: #d4d1c9; font-style: italic; }
+  .ai-prose code.inline-code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13px; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,0.09); color: #f4b69c; }
+  .ai-code-block { margin: 12px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: #141312; }
+  .ai-code-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; background: rgba(255,255,255,0.05); border-bottom: 1px solid rgba(255,255,255,0.07); font-size: 11px; color: #a7a49c; text-transform: uppercase; letter-spacing: 0.06em; }
+  .ai-code-copy { background: transparent; border: 1px solid rgba(255,255,255,0.16); color: #dcd9d0; border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+  .ai-code-copy:hover { background: rgba(255,255,255,0.1); }
+  .ai-code-block pre { margin: 0; padding: 12px 14px; overflow-x: auto; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13px; line-height: 1.55; color: #e8e6e1; }
+  .ai-table-wrap { margin: 12px 0; overflow-x: auto; border-radius: 10px; border: 1px solid var(--border); background: rgba(255,255,255,0.02); }
+  .ai-table { width: 100%; border-collapse: collapse; font-size: 13.5px; text-align: left; }
+  .ai-table th { background: rgba(255,255,255,0.07); color: #f5f3ee; font-weight: 600; padding: 9px 12px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+  .ai-table td { padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.06); color: #dedbd3; }
+  .ai-table tbody tr:nth-child(even) { background: rgba(255,255,255,0.025); }
+  .ai-msg-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.08); }
+  .ai-msg-btn { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12); color: #d6d3cb; border-radius: 8px; padding: 6px 11px; font-size: 12px; cursor: pointer; font-weight: 500; }
+  .ai-msg-btn:hover { background: rgba(218,119,86,0.18); border-color: rgba(218,119,86,0.5); color: #fff; }
+  .doc-artifact-card { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); }
+  .doc-badge { min-width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+  .doc-badge.docx { background: rgba(59,130,246,0.2); color: #93c5fd; }
+  .doc-badge.pdf { background: rgba(239,68,68,0.18); color: #fca5a5; }
+  .doc-badge.xlsx { background: rgba(16,185,129,0.2); color: #6ee7b7; }
+  .doc-badge.pptx { background: rgba(245,158,11,0.2); color: #fcd34d; }
+  .doc-meta { flex: 1; }
+  .doc-title { font-size: 13.5px; font-weight: 600; color: #f1efe9; }
+  .doc-sub { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+  .doc-dl { padding: 6px 12px; border-radius: 8px; background: #eceae5; color: #191817; font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; border: 0; }
+  .composer { position: fixed; bottom: 0; left: 0; right: 0; background: rgba(27,26,25,0.95); border-top: 1px solid var(--border); padding: 12px 18px; }
+  .composer-inner { max-width: 820px; margin: 0 auto; display: flex; gap: 8px; }
+  .composer input { flex: 1; background: var(--card); border: 1px solid var(--border); color: var(--text-1); border-radius: 14px; padding: 11px 14px; font-size: 14px; outline: none; }
+  .composer button { background: var(--accent); color: #191817; border: 0; border-radius: 12px; padding: 0 18px; font-weight: 600; cursor: pointer; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot"></span> STARK BioGen Studio</div>
+    <span class="pill">Rich AI Text + DOCX / PDF / XLSX / PPTX Export</span>
+  </header>
+
+  <main id="thread">
+    <div class="msg-user">Analyze the EGFR inhibitor dataset, show summary table &amp; Python script, and let me export as Word/PDF/Excel/PowerPoint.</div>
+    <div class="msg-ai" id="demoAi">
+      <div class="ai-head"><span class="dot"></span> STARK BioGen · Local Compute + LLM Synthesis</div>
+      <div class="ai-prose" id="demoProse"></div>
+      <div class="ai-msg-footer">
+        <button class="ai-msg-btn" id="copyAll">📋 Copy</button>
+        <button class="ai-msg-btn exp" data-fmt="docx">Export DOCX</button>
+        <button class="ai-msg-btn exp" data-fmt="pdf">Export PDF</button>
+        <button class="ai-msg-btn exp" data-fmt="xlsx">Export XLSX</button>
+        <button class="ai-msg-btn exp" data-fmt="pptx">Export PPTX</button>
+      </div>
+      <div id="docSlot"></div>
+    </div>
+  </main>
+
+  <div class="composer">
+    <div class="composer-inner">
+      <input id="mdInput" placeholder="Paste or type Markdown (headings, **bold**, tables, ```code```) to test live rendering..." />
+      <button id="sendBtn">Render</button>
+    </div>
+  </div>
+
+<script>
+const sampleMd = `# EGFR Inhibitor SAR Summary
+
+Local deterministic analysis evaluated **3 candidate scaffolds** from \`sample_egfr.csv\` with *zero raw-data token overhead*.
+
+## Potency & Ligand Efficiency
+
+| Compound | Chemical Series | IC50 (nM) | Ligand Efficiency | Status |
+| --- | --- | --- | --- | --- |
+| SBG-101 | Quinazoline | 42.5 | 0.34 | Baseline |
+| SBG-309 | Pyrimidine | 3.8 | 0.46 | Strong Hit |
+| SBG-412 | Allosteric | 1.8 | 0.51 | Lead Candidate |
+
+> Key takeaway: **SBG-412** achieves the lowest IC50 (\`1.8 nM\`) and highest Ligand Efficiency (\`0.51\`), making it the top candidate for hERG & ADMET profiling.
+
+### Reproducible Local Python Script
+
+\`\`\`python
+import pandas as pd
+
+df = pd.read_csv("sample_egfr.csv")
+ranked = df.sort_values("IC50_nM", ascending=True)
+print(ranked[["Compound", "Series", "IC50_nM", "LE"]])
+\`\`\`
+
+## Recommended Next Steps
+1. Run **ADMET & hERG clearance** via \`/api/admet/predict\`.
+2. Export this report as **DOCX**, **PDF**, **XLSX**, or **PPTX** using the buttons below.`;
+
+function esc(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function inlineMd(s) {
+  let r = esc(s);
+  r = r.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+  r = r.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  r = r.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  return r;
+}
+function renderMd(md) {
+  const lines = md.replace(/\r\n/g,"\n").split("\n");
+  const out = []; let i = 0;
+  while (i < lines.length) {
+    const t = lines[i].trim();
+    if (!t) { i++; continue; }
+    if (t.startsWith("```")) {
+      const lang = t.slice(3).trim() || "code"; const cl = []; i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) { cl.push(lines[i]); i++; }
+      i++; const code = cl.join("\n");
+      out.push(`<div class="ai-code-block"><div class="ai-code-head"><span>${esc(lang)}</span><button class="ai-code-copy" data-code="${esc(code)}">Copy</button></div><pre><code>${esc(code)}</code></pre></div>`);
+      continue;
+    }
+    const hm = t.match(/^(#{1,4})\s+(.+)$/);
+    if (hm) { out.push(`<h${hm[1].length}>${inlineMd(hm[2])}</h${hm[1].length}>`); i++; continue; }
+    if (t.includes("|") && i+1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i+1].trim())) {
+      const sp = r => r.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(c=>c.trim());
+      const hdr = sp(t); i += 2; const rows = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) { rows.push(sp(lines[i])); i++; }
+      out.push(`<div class="ai-table-wrap"><table class="ai-table"><thead><tr>${hdr.map(h=>`<th>${inlineMd(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${hdr.map((_,ci)=>`<td>${inlineMd(r[ci]||"")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      continue;
+    }
+    if (t.startsWith(">")) { out.push(`<blockquote>${inlineMd(t.replace(/^>+\s?/,""))}</blockquote>`); i++; continue; }
+    if (/^(\d+\.|[-*+])\s+/.test(t)) {
+      const ord = /^\d+\./.test(t); const items = [];
+      while (i < lines.length) {
+        const m = ord ? lines[i].trim().match(/^\d+\.\s+(.+)$/) : lines[i].trim().match(/^[-*+]\s+(.+)$/);
+        if (!m) break; items.push(`<li>${inlineMd(m[1])}</li>`); i++;
+      }
+      out.push(ord ? `<ol>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`);
+      continue;
+    }
+    out.push(`<p>${inlineMd(t)}</p>`); i++;
+  }
+  return out.join("");
+}
+
+function bindCopy(root) {
+  root.querySelectorAll(".ai-code-copy").forEach(b => b.addEventListener("click", () => {
+    navigator.clipboard?.writeText(b.dataset.code || ""); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200);
+  }));
+}
+
+function addDocCard(fmt, slot, mdText) {
+  const sizes = { docx: "37 KB", pdf: "18 KB", xlsx: "12 KB", pptx: "30 KB" };
+  const fname = `EGFR_SAR_Report.${fmt}`;
+  const card = document.createElement("div");
+  card.className = "doc-artifact-card";
+  card.innerHTML = `<div class="doc-badge ${fmt}">${fmt}</div><div class="doc-meta"><div class="doc-title">${fname}</div><div class="doc-sub">${fmt.toUpperCase()} Document · ${sizes[fmt] || "24 KB"} · Generated via /api/documents/generate</div></div><button class="doc-dl">⬇ Download</button>`;
+  card.querySelector(".doc-dl").addEventListener("click", () => {
+    const blob = new Blob([mdText], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; a.click();
+  });
+  slot.appendChild(card);
+}
+
+const demoProse = document.getElementById("demoProse");
+demoProse.innerHTML = renderMd(sampleMd);
+bindCopy(demoProse);
+document.getElementById("copyAll").addEventListener("click", (e) => {
+  navigator.clipboard?.writeText(sampleMd); e.target.textContent = "✓ Copied"; setTimeout(() => e.target.textContent = "📋 Copy", 1200);
+});
+document.querySelectorAll(".exp").forEach(btn => btn.addEventListener("click", () => addDocCard(btn.dataset.fmt, document.getElementById("docSlot"), sampleMd)));
+
+document.getElementById("sendBtn").addEventListener("click", () => {
+  const val = document.getElementById("mdInput").value.trim();
+  if (!val) return;
+  const wrap = document.createElement("div");
+  wrap.className = "msg-ai";
+  wrap.innerHTML = `<div class="ai-head"><span class="dot"></span> Live Markdown Preview</div><div class="ai-prose">${renderMd(val)}</div>`;
+  bindCopy(wrap);
+  document.getElementById("thread").appendChild(wrap);
+  document.getElementById("mdInput").value = "";
+  window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+});
+</script>
+</body>
+</html>

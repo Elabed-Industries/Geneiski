@@ -1,0 +1,43 @@
+{
+  "upstream_tree": "787487e87899866e95a4c4da26b65758f23e4396",
+  "original_source_count": 609,
+  "original_changed": [
+    ".gitignore",
+    "README.md",
+    "app/build.gradle.kts",
+    "app/src/main/AndroidManifest.xml",
+    "app/src/main/java/app/eddy/browser/EddyApp.kt",
+    "app/src/main/java/app/eddy/browser/biotech/AutoWorkflowRouter.kt",
+    "app/src/main/java/app/eddy/browser/biotech/BackgroundAutomationEngine.kt",
+    "app/src/main/java/app/eddy/browser/biotech/NotebookAndDockerExporter.kt",
+    "app/src/main/java/app/eddy/browser/biotech/StarkPreferencesDataStore.kt",
+    "app/src/main/java/app/eddy/browser/biotech/StarkUnifiedApp.kt",
+    "app/src/main/java/app/eddy/browser/biotech/StarkUnifiedHub.kt",
+    "app/src/main/java/app/eddy/browser/biotech/StarkUnifiedModelsAndVm.kt",
+    "app/src/main/java/app/eddy/browser/biotech/StarkUnifiedThemeAndComponents.kt",
+    "app/src/main/java/app/eddy/browser/biotech/StarkWorkspaceRepository.kt",
+    "app/src/main/res/values/strings.xml",
+    "build.gradle.kts",
+    "settings.gradle.kts"
+  ],
+  "added": [
+    "app/src/main/java/app/eddy/browser/biotech/GeneiskiAgentRuntime.kt",
+    "app/src/main/java/app/eddy/browser/biotech/GeneiskiConnections.kt",
+    "app/src/main/java/app/eddy/browser/biotech/GeneiskiMathView.kt",
+    "app/src/main/java/app/eddy/browser/biotech/GeneiskiProjectArchive.kt",
+    "app/src/main/java/app/eddy/browser/biotech/GeneiskiPythonRuntime.kt",
+    "app/src/main/java/app/eddy/browser/biotech/GeneiskiWorkspaceScreen.kt",
+    "app/src/main/python/geneiski_science.py",
+    "desktop/geneiski.py",
+    "desktop/index.html",
+    "desktop/start.bat",
+    "desktop/start.sh",
+    "desktop/worker.py",
+    "docs/UPSTREAM-README.md",
+    "docs/VALIDATION.md",
+    "tests/test_desktop.py",
+    "tests/test_science.py",
+    "docs/SOURCE-MANIFEST.json"
+  ],
+  "excluded_original_generated_cache_blobs": 11
+}

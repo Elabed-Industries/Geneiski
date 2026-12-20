@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="capture" path="capture/" />
+    <files-path name="stark_artifacts" path="stark_artifacts/" />
+    <files-path name="stark_bundles" path="stark_bundles/" />
+</paths>

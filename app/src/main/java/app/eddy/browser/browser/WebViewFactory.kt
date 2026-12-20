@@ -1,0 +1,437 @@
+package app.eddy.browser.browser
+
+import app.eddy.browser.R
+import app.eddy.browser.util.str
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebView
+import androidx.webkit.Profile
+import androidx.webkit.PrerenderOperationCallback
+import androidx.webkit.ProfileStore
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.eddy.browser.data.database.SiteSettings
+import app.eddy.browser.downloads.BlobDownloader
+import app.eddy.browser.data.models.CookieMode
+import app.eddy.browser.data.models.Settings
+import app.eddy.browser.data.models.UserAgentMode
+import app.eddy.browser.biotech.ScientificAllowlist
+import app.eddy.browser.util.UrlUtils
+import java.util.concurrent.ConcurrentHashMap
+
+/** Builds and configures WebViews. All per-tab and per-site policy is applied here in one place. */
+@androidx.annotation.OptIn(markerClass = [WebSettingsCompat.ExperimentalSpeculativeLoading::class,
+    Profile.ExperimentalPreconnect::class, Profile.ExperimentalWarmUpRendererProcess::class])
+class WebViewFactory(private val appContext: Context, private val host: BrowserHost) {
+
+    private val defaultUa: String by lazy { WebSettings.getDefaultUserAgent(appContext) }
+    private val mobileUa by lazy { UserAgents.mobile(defaultUa) }
+    private val desktopUa by lazy { UserAgents.desktop(defaultUa) }
+    /** Client hints (Sec-CH-UA-*, navigator.userAgentData) the system WebView reports; captured from the first view. */
+    private var mobileMeta: UserAgentMetadata? = null
+    private val desktopMeta by lazy {
+        mobileMeta?.let {
+            UserAgentMetadata.Builder(it).setMobile(false).setPlatform("Linux").setModel("").apply {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA_FORM_FACTORS)) setFormFactors(listOf("Desktop"))
+            }.build()
+        }
+    }
+    private val mainExecutor by lazy { java.util.concurrent.Executor { Handler(Looper.getMainLooper()).post(it) } }
+    private val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
+    private val certificateExceptions = mutableSetOf<String>()
+    private val scientificAllowlistExceptions = ConcurrentHashMap.newKeySet<String>()
+    private var sslPreferencesCleared = false
+
+    fun rememberCertificateException(url: String) { certificateExceptions.add(UrlUtils.host(url)) }
+    fun hasCertificateException(url: String): Boolean = UrlUtils.host(url) in certificateExceptions
+
+    /** Session-scoped opt-in for a non-allowlisted domain while Scientific Focus Mode is on. */
+    fun allowScientificDomain(host: String) { if (host.isNotEmpty()) scientificAllowlistExceptions.add(host.lowercase()) }
+    fun isScientificAllowlistBlocked(url: String): Boolean {
+        if (!host.settings.scientificFocusMode) return false
+        if (!UrlUtils.isWebUrl(url)) return false
+        val h = UrlUtils.host(url).lowercase()
+        if (h.isEmpty() || h in scientificAllowlistExceptions) return false
+        return !ScientificAllowlist.isApprovedHost(h)
+    }
+
+    /** Each incognito session gets its own storage profile, so a new session can never see an old one. */
+    @Volatile var incognitoProfile: String = newProfileName()
+        private set
+
+    /**
+     * The live Activity, if any. A password manager's "verify it's you" step reports back to the Activity's
+     * autofill session; a WebView built on the app context starts its session elsewhere, so the login is dropped.
+     */
+    var activity: Context? = null
+
+    fun startIncognitoSession() { incognitoProfile = newProfileName() }
+
+    /** Password capture, autofill and blob downloads need message channels and start-up scripts (newer WebView only). */
+    val pageBridgeSupported: Boolean
+        get() = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+
+    val incognitoIsolated: Boolean
+        get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+    fun isOnline(): Boolean {
+        val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
+    fun create(tab: BrowserTab): EddyWebView {
+        val view = EddyWebView(MutableContextWrapper(activity ?: appContext))
+        view.incognito = tab.incognito
+        if (tab.incognito && incognitoIsolated) WebViewCompat.setProfile(view, incognitoProfile)
+        if (!sslPreferencesCleared) {
+            // Chromium may outlive the previous ViewModel. Do not inherit untracked SSL decisions.
+            view.clearSslPreferences()
+            sslPreferencesCleared = true
+        }
+
+        // Pages that set no background of their own must render like they do in any browser: dark text on white.
+        // Tinting this with the app theme would make plain pages unreadable in dark mode.
+        view.setBackgroundColor(Color.WHITE)
+        view.overScrollMode = View.OVER_SCROLL_NEVER
+        view.isVerticalScrollBarEnabled = false
+        if (tab.incognito) view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+
+        @Suppress("DEPRECATION")
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            mediaPlaybackRequiresUserGesture = true
+            setGeolocationEnabled(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportZoom(true)
+            useWideViewPort = true
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            cacheMode = if (tab.incognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+        }
+        // WebView hides PublicKeyCredential by default. Sites like GitHub then drop passkey and
+        // "Continue with Google/Apple" sign-in, since they load those behind a WebAuthn check.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            WebSettingsCompat.setWebAuthenticationSupport(view.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER)
+        }
+        // Instant back/forward (the page keeps running instead of reloading) and prerendering support.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
+            WebSettingsCompat.setBackForwardCacheEnabled(view.settings, true)
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SPECULATIVE_LOADING)) {
+            WebSettingsCompat.setSpeculativeLoadingStatus(view.settings, WebSettingsCompat.SPECULATIVE_LOADING_PRERENDER_ENABLED)
+        }
+
+        val client = EddyWebViewClient(tab, host, this)
+        view.webViewClient = client
+        view.webChromeClient = EddyChromeClient(tab, host)
+        view.setDownloadListener { url, ua, disposition, mime, length ->
+            host.startDownload(tab, url, ua, disposition, mime, length)
+        }
+        view.setFindListener { active, total, _ -> host.onFindResult(tab, active, total) }
+        view.setOnLongClickListener { longPress(tab, view) }
+        view.onScrolled = { dy, y -> host.onScrolled(tab, dy, y) }
+        view.onPull = { tab.pullDistance = it }
+        view.onPullRelease = { if (it) { tab.refreshing = true; view.reload() } }
+
+        registerAutofill(tab, view)
+        applyGlobal(view, host.settings)
+        prepare(tab, view, tab.url)
+        return view
+    }
+
+    /**
+     * Gives every page a message channel to the password manager. The origin passed to the host is the one
+     * the WebView reports for the sending frame, so a page cannot claim to be another site.
+     */
+    private fun registerAutofill(tab: BrowserTab, view: EddyWebView) {
+        if (!pageBridgeSupported) return
+        WebViewCompat.addWebMessageListener(view, AutofillScript.NAME, setOf("*")) { _, message, sourceOrigin, isMainFrame, reply ->
+            // Subframes are ignored: a third-party iframe must not be able to raise a save prompt or an autofill offer.
+            if (isMainFrame) message.data?.let { host.onAutofillMessage(tab, sourceOrigin.toString(), it, reply) }
+        }
+        WebViewCompat.addDocumentStartJavaScript(view, AutofillScript.SOURCE, setOf("*"))
+        WebViewCompat.addWebMessageListener(view, BlobDownloader.NAME, setOf("*")) { _, message, sourceOrigin, isMainFrame, reply ->
+            if (isMainFrame) message.data?.let { host.onBlobMessage(tab, sourceOrigin.toString(), it, reply) }
+        }
+        WebViewCompat.addWebMessageListener(view, ClipboardBridge.NAME, setOf("*")) { _, _, sourceOrigin, isMainFrame, reply ->
+            if (isMainFrame) host.onClipboardRead(tab, sourceOrigin.toString(), reply)
+        }
+        WebViewCompat.addDocumentStartJavaScript(view, ClipboardBridge.SOURCE, setOf("*"))
+        // Playback speed reaches players inside iframes, which the main frame's script cannot touch across origins.
+        WebViewCompat.addDocumentStartJavaScript(view, SPEED_SCRIPT, setOf("*"))
+    }
+
+    /** Settings that do not depend on the current site; also re-run when the user changes a preference. */
+    fun applyGlobal(view: EddyWebView, s: Settings) {
+        WebView.setWebContentsDebuggingEnabled(s.webDebugging)
+        // ponytail: WebView only darkens while its theme is dark, i.e. the system is in dark mode; the in-app Dark theme does not count.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(view.settings, s.darkenPages)
+        }
+        val cookies = cookieManager(view.incognito)
+        cookies.setAcceptCookie(s.cookieMode != CookieMode.BLOCK_ALL)
+        cookies.setAcceptThirdPartyCookies(view, s.cookieMode == CookieMode.ALLOW_ALL)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            if (s.doNotTrack && view.dntScript == null) {
+                view.dntScript = WebViewCompat.addDocumentStartJavaScript(view, DNT_SCRIPT, setOf("*"))
+            } else if (!s.doNotTrack) {
+                view.dntScript?.remove()
+                view.dntScript = null
+            }
+        }
+    }
+
+    /** Resolves site overrides for [url] and pushes them into the WebView. Cheap; safe to call per navigation. */
+    fun prepare(tab: BrowserTab, view: EddyWebView, url: String) {
+        val s = host.settings
+        val site = host.sites.peek(UrlUtils.displayHost(url), tab.incognito)
+        view.settings.textZoom = site?.textZoom ?: s.textZoom
+        view.settings.javaScriptEnabled = site?.javascript?.let { it == SiteSettings.ALLOW } ?: s.javascript
+        val desktop = tab.desktopOverride
+            ?: site?.desktop?.let { it == SiteSettings.ALLOW }
+            ?: (s.userAgentMode == UserAgentMode.DESKTOP)
+        val ua = when {
+            desktop -> desktopUa
+            s.userAgentMode == UserAgentMode.CUSTOM && s.customUserAgent.isNotBlank() -> s.customUserAgent
+            else -> mobileUa
+        }
+        if (view.settings.userAgentString != ua) view.settings.userAgentString = ua
+        view.settings.loadWithOverviewMode = desktop
+        applyDesktopExtras(view, desktop)
+        tab.desktopActive = desktop
+        val thirdParty = site?.thirdPartyCookies?.let { it == SiteSettings.ALLOW } ?: (s.cookieMode == CookieMode.ALLOW_ALL)
+        cookieManager(tab.incognito).setAcceptThirdPartyCookies(view, thirdParty && s.cookieMode != CookieMode.BLOCK_ALL)
+        val blockingAllowed = site?.contentBlocking != SiteSettings.BLOCK
+        tab.blockingActive = s.adBlock && blockingAllowed
+        tab.trackerBlockingActive = s.trackerProtection && blockingAllowed
+        tab.shieldShown = s.adBlock || s.trackerProtection
+        tab.siteBlockingOff = !blockingAllowed
+        applyCosmetic(view, tab.blockingActive)
+        // Offline: prefer whatever the HTTP cache has instead of failing outright.
+        view.settings.cacheMode = when {
+            tab.incognito -> WebSettings.LOAD_NO_CACHE
+            !isOnline() -> WebSettings.LOAD_CACHE_ELSE_NETWORK
+            else -> WebSettings.LOAD_DEFAULT
+        }
+    }
+
+    /** Request blocking removes the ad but leaves its empty slot behind; this hides the slot too. */
+    @SuppressLint("RequiresFeature")
+    private fun applyCosmetic(view: EddyWebView, active: Boolean) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        if (active && view.cosmeticScript == null) {
+            view.cosmeticScript = WebViewCompat.addDocumentStartJavaScript(view, COSMETIC_SCRIPT, setOf("*"))
+            view.youtubeScript = WebViewCompat.addDocumentStartJavaScript(view, YOUTUBE_SCRIPT, YOUTUBE_ORIGINS)
+        } else if (!active) {
+            view.cosmeticScript?.remove()
+            view.cosmeticScript = null
+            view.youtubeScript?.remove()
+            view.youtubeScript = null
+        }
+    }
+
+    /**
+     * The UA string alone is not enough: sites also read client hints, and responsive pages lay out at
+     * device width through their viewport meta tag. Desktop mode overrides both, like Chrome's does.
+     */
+    @SuppressLint("RequiresFeature")
+    private fun applyDesktopExtras(view: EddyWebView, desktop: Boolean) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            if (mobileMeta == null) mobileMeta = UserAgents.asChrome(WebSettingsCompat.getUserAgentMetadata(view.settings))
+            (if (desktop) desktopMeta else mobileMeta)?.let { WebSettingsCompat.setUserAgentMetadata(view.settings, it) }
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        if (desktop && view.desktopScript == null) {
+            view.desktopScript = WebViewCompat.addDocumentStartJavaScript(view, DESKTOP_VIEWPORT_SCRIPT, setOf("*"))
+        } else if (!desktop) {
+            view.desktopScript?.remove()
+            view.desktopScript = null
+        }
+    }
+
+    /**
+     * Hosts the user chose to reach over plain http after an upgrade failed. Session-scoped on purpose:
+     * an exception to HTTPS-only should not outlive the app.
+     */
+    private val insecureHosts = ConcurrentHashMap.newKeySet<String>()
+
+    fun allowInsecure(host: String) { if (host.isNotEmpty()) insecureHosts.add(host) }
+
+    /** Also covers the site's other hosts: neverssl.com hands http traffic to a random subdomain. */
+    fun insecureAllowed(host: String): Boolean =
+        host in insecureHosts || insecureHosts.any { host.endsWith(".$it") }
+
+    /** The URL to actually load: https:// when HTTPS-only is on and this host has no exception. */
+    fun upgrade(url: String): String =
+        if (host.settings.httpsOnly && UrlUtils.isHttp(url) && !UrlUtils.isLocalHost(url) && !insecureAllowed(UrlUtils.host(url))) {
+            UrlUtils.toHttps(url)
+        } else {
+            url
+        }
+
+    fun load(tab: BrowserTab, view: EddyWebView, requested: String) {
+        if (isScientificAllowlistBlocked(requested)) {
+            tab.error = PageError(ErrorKind.SCIENTIFIC_ALLOWLIST, requested, "")
+            tab.url = requested
+            tab.isLoading = false
+            tab.security = Security.NONE
+            return
+        }
+        val url = upgrade(requested)
+        tab.httpsUpgradedFrom = if (url != requested) requested else null
+        // The page's first requests can arrive before onPageStarted; with no page host yet nothing counts as
+        // third party, so a tab opened from the start page would load its ads unblocked.
+        tab.pageHost = UrlUtils.host(url)
+        prepare(tab, view, url)
+        val clean = stripTracking(tab, url)
+        view.settings.allowFileAccess = clean.startsWith("file:", ignoreCase = true)
+        val headers = if (host.settings.doNotTrack && UrlUtils.isWebUrl(clean)) mapOf("DNT" to "1", "Sec-GPC" to "1") else emptyMap()
+        view.loadUrl(clean, headers)
+    }
+
+    /** Tracking parameters come off main-frame URLs wherever tracker protection is on for the site; call after [prepare]. */
+    fun stripTracking(tab: BrowserTab, url: String): String {
+        if (!tab.trackerBlockingActive) return url
+        return UrlUtils.stripTracking(url).also { if (it != url) host.blocker.strippedTotal.incrementAndGet() }
+    }
+
+    @SuppressLint("RequiresFeature")
+    fun cookieManager(incognito: Boolean): CookieManager =
+        if (incognito && incognitoIsolated) {
+            ProfileStore.getInstance().getOrCreateProfile(incognitoProfile).cookieManager
+        } else {
+            CookieManager.getInstance()
+        }
+
+    /** Opens DNS/TCP/TLS to [url] before the user commits, so the navigation starts on a live connection. */
+    fun preconnect(url: String, incognito: Boolean) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PRECONNECT) || !UrlUtils.isWebUrl(url)) return
+        runCatching { profile(incognito).preconnect(url) }
+    }
+
+    /**
+     * Starts loading and rendering [url] in the background; if the user then navigates there, the page is
+     * already painted. Never used in incognito tabs, where a speculative fetch would leak intent.
+     */
+    fun prerender(view: EddyWebView, url: String) {
+        cancelPrerender(view)
+        if (view.incognito || !WebViewFeature.isFeatureSupported(WebViewFeature.PRERENDER_WITH_URL) || !UrlUtils.isWebUrl(url)) return
+        val signal = android.os.CancellationSignal()
+        view.prerender = signal
+        runCatching {
+            WebViewCompat.prerenderUrlAsync(view, url, signal, mainExecutor, object : PrerenderOperationCallback {
+                override fun onPrerenderActivated() {}
+                override fun onError(e: androidx.webkit.PrerenderException) {}
+            })
+        }.onFailure { view.prerender = null }
+    }
+
+    fun cancelPrerender(view: EddyWebView) {
+        view.prerender?.cancel()
+        view.prerender = null
+    }
+
+    /** Keeps a renderer process ready so the next page does not pay for process start-up. */
+    fun warmUp() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WARM_UP_RENDERER_PROCESS)) return
+        runCatching { profile(false).warmUpRendererProcess() }
+    }
+
+    /** Web storage for the tab's profile; null for incognito sharing the normal profile, which must not be touched. */
+    @SuppressLint("RequiresFeature")
+    fun webStorage(incognito: Boolean): android.webkit.WebStorage? = when {
+        !incognito -> android.webkit.WebStorage.getInstance()
+        incognitoIsolated -> profile(true).webStorage
+        else -> null
+    }
+
+    private fun profile(incognito: Boolean): Profile = ProfileStore.getInstance().getOrCreateProfile(
+        if (incognito && incognitoIsolated) incognitoProfile else Profile.DEFAULT_PROFILE_NAME,
+    )
+
+    private fun longPress(tab: BrowserTab, view: EddyWebView): Boolean {
+        val hit = view.hitTestResult
+        val extra = hit.extra ?: return false
+        return when (hit.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> { host.onLongPress(tab, HitTarget(extra, null)); true }
+            WebView.HitTestResult.IMAGE_TYPE -> { host.onLongPress(tab, HitTarget(null, extra)); true }
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                val msg = Handler(Looper.getMainLooper()) { m ->
+                    host.onLongPress(tab, HitTarget(m.data.getString("url"), m.data.getString("src") ?: extra))
+                    true
+                }.obtainMessage()
+                view.requestFocusNodeHref(msg)
+                true
+            }
+            else -> false
+        }
+    }
+
+    companion object {
+        const val PROFILE_PREFIX = "eddy_incognito"
+        private fun newProfileName() = PROFILE_PREFIX + "_" + java.util.UUID.randomUUID().toString().take(8)
+        /** Rewrites viewport meta tags while the document parses, then stops watching. */
+        private const val DESKTOP_VIEWPORT_SCRIPT =
+            "(function(){if(window!==top)return;var W='width=1024';function f(){document.querySelectorAll('meta[name=viewport]')" +
+                ".forEach(function(m){if(m.content!==W)m.content=W})}var o=new MutationObserver(f);" +
+                "o.observe(document,{childList:true,subtree:true});document.addEventListener('DOMContentLoaded',function(){f();o.disconnect()})})()"
+        /**
+         * Generic ad-slot selectors, kept deliberately narrow: every one names advertising outright,
+         * so a false positive hides only a slot the request blocker has already emptied.
+         */
+        const val COSMETIC_CSS =
+            ".adsbygoogle,ins.adsbygoogle,[id^=\"google_ads_iframe\"],[id^=\"div-gpt-ad\"],[id^=\"google_ads_\"]," +
+                "iframe[src*=\"doubleclick.net\"],iframe[src*=\"googlesyndication.com\"],iframe[src*=\"adnxs.com\"]," +
+                "iframe[src*=\"amazon-adsystem.com\"],.ad-slot,.ad-banner,.ad-container,.ad-wrapper,.ad-placeholder," +
+                ".adsbox,.advertisement,.advert-container,.sponsored-ad,.banner-ads,[data-ad-slot],[data-ad-client]," +
+                "[aria-label=\"advertisement\" i]{display:none!important}"
+        /** Injected before the document parses so slots never flash into view. */
+        private const val COSMETIC_SCRIPT =
+            "(function(){var s=document.createElement('style');s.textContent='" + COSMETIC_CSS + "';" +
+                "(document.head||document.documentElement).appendChild(s)})()"
+        private val YOUTUBE_ORIGINS = setOf("https://*.youtube.com", "https://www.youtube-nocookie.com")
+        /**
+         * YouTube streams ads from the same hosts as videos, so request blocking cannot catch them. This strips
+         * the ad fields from player responses before the player reads them. Ads that still get through are
+         * muted and fast-forwarded: seeking past them would skip the video too when the ad is stitched into the stream.
+         */
+        private const val YOUTUBE_SCRIPT =
+            "(function(){var K=['adPlacements','adSlots','playerAds'];" +
+                "function p(o){if(o&&typeof o=='object'){K.forEach(function(k){delete o[k]});if(o.playerResponse)p(o.playerResponse)}return o}" +
+                "var jp=JSON.parse;JSON.parse=function(){return p(jp.apply(this,arguments))};" +
+                "var rj=Response.prototype.json;Response.prototype.json=function(){return rj.apply(this,arguments).then(p)};" +
+                "var r;try{Object.defineProperty(window,'ytInitialPlayerResponse',{configurable:true,get:function(){return r},set:function(v){r=p(v)}})}catch(e){}" +
+                "var s=null;setInterval(function(){var v=document.querySelector('.ad-showing video');" +
+                "if(v){if(!s)s={v:v,m:v.muted,r:v.playbackRate};v.muted=true;v.playbackRate=16;" +
+                "var b=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button');if(b)b.click()}" +
+                "else if(s){s.v.muted=s.m;s.v.playbackRate=s.r;s=null}},300)})()"
+        /** Sets this frame's media to the posted speed and passes the message on to its own child frames. */
+        private const val SPEED_SCRIPT =
+            "addEventListener('message',function(e){var r=e.data&&e.data.eddySpeed;if(typeof r!='number')return;" +
+                "document.querySelectorAll('video,audio').forEach(function(m){m.playbackRate=r});" +
+                "for(var i=0;i<frames.length;i++)frames[i].postMessage({eddySpeed:r},'*')})"
+        private const val DNT_SCRIPT =
+            "try{Object.defineProperty(navigator,'doNotTrack',{get:function(){return '1'}});" +
+                "Object.defineProperty(navigator,'globalPrivacyControl',{get:function(){return true}})}catch(e){}"
+    }
+}
