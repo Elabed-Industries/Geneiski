@@ -27,7 +27,7 @@ private class RouteMemory(context: Context): SQLiteOpenHelper(context, "geneiski
         writableDatabase.beginTransaction()
         try {
             writableDatabase.insertWithOnConflict("route_stats", null, ContentValues().apply { put("signature",id); put("route",route) }, SQLiteDatabase.CONFLICT_IGNORE)
-            writableDatabase.execSQL("UPDATE route_stats SET successes=successes+?,failures=failures+?,total_ms=total_ms+? WHERE signature=? AND route=?", arrayOf(if(success) 1 else 0,if(success) 0 else 1,ms,id,route))
+            writableDatabase.execSQL("UPDATE route_stats SET successes=successes+?,failures=failures+?,total_ms=total_ms+? WHERE signature=? AND route=?", arrayOf<Any>(if(success) 1 else 0,if(success) 0 else 1,ms,id,route))
             writableDatabase.setTransactionSuccessful()
         } finally { writableDatabase.endTransaction() }
     }
